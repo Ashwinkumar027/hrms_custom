@@ -10,20 +10,89 @@ class TestShiftTypeGraceWarning(IntegrationTestCase):
     when custom_late_entry_grace_day_time_limit <= late_entry_grace_period.
     """
 
+    _DEFAULT_SHIFT_TYPE_KWARGS = {
+        "start_time": "09:00:00",
+        "end_time": "18:00:00",
+        "enable_late_entry_marking": 1,
+        "late_entry_grace_period": 15,
+        "custom_late_entry_grace_days": 5,
+        "custom_late_entry_grace_day_time_limit": 15,
+    }
+
+    def setUp(self):
+        super().setUp()
+        self.created_shift_types = []
+
+    def tearDown(self):
+        for name in getattr(self, "created_shift_types", []):
+            if frappe.db.exists("Shift Type", name):
+                frappe.delete_doc("Shift Type", name, force=1, ignore_permissions=True)
+        super().tearDown()
+
     def _make_shift_type(self, **kwargs):
+        """Build an in-memory Shift Type with valid distinct start and end times, but no name set."""
         d = {
             "doctype": "Shift Type",
             "__islocal": 1,
-            "shift_name": "Test Grace Shift",
-            "start_time": "09:00:00",
-            "end_time": "18:00:00",
-            "enable_late_entry_marking": 1,
-            "late_entry_grace_period": 15,
-            "custom_late_entry_grace_days": 5,
-            "custom_late_entry_grace_day_time_limit": 15,
+            **self._DEFAULT_SHIFT_TYPE_KWARGS,
         }
         d.update(kwargs)
         return frappe.get_doc(d)
+
+    def test_t_guard_make_shift_type_keys_exist_in_meta(self):
+        """Guard test: every key in _make_shift_type (other than doctype and __islocal) must exist in meta."""
+        meta = frappe.get_meta("Shift Type")
+        for key in self._DEFAULT_SHIFT_TYPE_KWARGS.keys():
+            self.assertTrue(
+                meta.has_field(key),
+                f"Key '{key}' used in _make_shift_type is not a field on Shift Type DocType!",
+            )
+
+    @patch("hrms_custom.overrides.shift_type.frappe.msgprint")
+    def test_real_save_warning(self, mock_msgprint):
+        """Real-save test: insert Shift Type via __newname with warning config; save succeeds and warns with shift name."""
+        shift_name = "Test Real Save Warning Shift"
+        self.created_shift_types.append(shift_name)
+
+        doc = frappe.get_doc({
+            "doctype": "Shift Type",
+            "__newname": shift_name,
+            "start_time": "09:00:00",
+            "end_time": "18:00:00",
+            "enable_late_entry_marking": 1,
+            "custom_late_entry_grace_days": 5,
+            "late_entry_grace_period": 16,
+            "custom_late_entry_grace_day_time_limit": 16,
+        })
+        doc.insert()
+
+        self.assertEqual(doc.name, shift_name)
+        self.assertEqual(mock_msgprint.call_count, 1)
+        args, kwargs = mock_msgprint.call_args
+        self.assertEqual(kwargs.get("indicator"), "orange")
+        message_text = args[0] if args else kwargs.get("msg", "")
+        self.assertIn(shift_name, message_text)
+
+    @patch("hrms_custom.overrides.shift_type.frappe.msgprint")
+    def test_real_save_no_warning(self, mock_msgprint):
+        """Real-save test: insert Shift Type via __newname with limit 30; save succeeds without warning."""
+        shift_name = "Test Real Save No Warning Shift"
+        self.created_shift_types.append(shift_name)
+
+        doc = frappe.get_doc({
+            "doctype": "Shift Type",
+            "__newname": shift_name,
+            "start_time": "09:00:00",
+            "end_time": "18:00:00",
+            "enable_late_entry_marking": 1,
+            "custom_late_entry_grace_days": 5,
+            "late_entry_grace_period": 16,
+            "custom_late_entry_grace_day_time_limit": 30,
+        })
+        doc.insert()
+
+        self.assertEqual(doc.name, shift_name)
+        mock_msgprint.assert_not_called()
 
     def test_t0_shift_type_wiring(self):
         """T0: frappe.get_doc for a Shift Type dict returns an instance of CustomShiftType."""
@@ -41,8 +110,10 @@ class TestShiftTypeGraceWarning(IntegrationTestCase):
         )
         doc.validate()
         self.assertEqual(mock_msgprint.call_count, 1)
-        _, kwargs = mock_msgprint.call_args
+        args, kwargs = mock_msgprint.call_args
         self.assertEqual(kwargs.get("indicator"), "orange")
+        message_text = args[0] if args else kwargs.get("msg", "")
+        self.assertIn("New Shift Type", message_text)
 
     @patch("hrms_custom.overrides.shift_type.frappe.msgprint")
     def test_t2_msgprint_called_zero_limit_positive_period(self, mock_msgprint):
@@ -136,16 +207,13 @@ class TestShiftTypeGraceWarning(IntegrationTestCase):
         ]
         for c in cases:
             doc = self._make_shift_type(**c)
-            # Record original values
             orig_marking = doc.enable_late_entry_marking
             orig_days = doc.custom_late_entry_grace_days
             orig_period = doc.late_entry_grace_period
             orig_limit = doc.custom_late_entry_grace_day_time_limit
 
-            # Validate must not raise
             doc.validate()
 
-            # Values must remain identical
             self.assertEqual(doc.enable_late_entry_marking, orig_marking)
             self.assertEqual(doc.custom_late_entry_grace_days, orig_days)
             self.assertEqual(doc.late_entry_grace_period, orig_period)

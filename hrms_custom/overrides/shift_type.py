@@ -30,7 +30,7 @@ class CustomShiftType(ShiftType):
                 "Grace days will never be used because every late arrival beyond the grace period is marked "
                 "as a Half Day. The time limit must be greater than the grace period for grace days to work."
             ).format(
-                self.shift_name or self.name or _("New Shift Type"),
+                self.name or _("New Shift Type"),
                 self.custom_late_entry_grace_days,
                 self.custom_late_entry_grace_day_time_limit if self.custom_late_entry_grace_day_time_limit is not None else 0,
                 self.late_entry_grace_period if self.late_entry_grace_period is not None else 0,
