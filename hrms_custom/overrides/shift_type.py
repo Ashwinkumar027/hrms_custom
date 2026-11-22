@@ -1,11 +1,46 @@
 import frappe
-from frappe.utils import get_datetime, getdate
+from frappe import _
+from frappe.utils import cint, get_datetime, getdate
 
 from hrms.hr.doctype.shift_assignment.shift_assignment import get_employee_shift, get_shift_details
 from hrms.hr.doctype.shift_type.shift_type import ShiftType
 
 
 class CustomShiftType(ShiftType):
+    def validate(self):
+        super().validate()
+        self.validate_grace_day_configuration()
+
+    def validate_grace_day_configuration(self):
+        if not self.enable_late_entry_marking:
+            return
+
+        grace_days = cint(self.custom_late_entry_grace_days)
+        if grace_days <= 0:
+            return
+
+        grace_period = cint(self.late_entry_grace_period)
+        # Empty Int fields are stored as 0 in Frappe (effective value is 0 when None)
+        time_limit = cint(self.custom_late_entry_grace_day_time_limit)
+
+        if time_limit <= grace_period:
+            msg = _(
+                "Shift Type '{0}' has Late Entry Grace Days set to {1}, but Late Entry Grace Day Time Limit "
+                "({2} min) is less than or equal to Late Entry Grace Period ({3} min). "
+                "Grace days will never be used because every late arrival beyond the grace period is marked "
+                "as a Half Day. The time limit must be greater than the grace period for grace days to work."
+            ).format(
+                self.shift_name or self.name or _("New Shift Type"),
+                self.custom_late_entry_grace_days,
+                self.custom_late_entry_grace_day_time_limit if self.custom_late_entry_grace_day_time_limit is not None else 0,
+                self.late_entry_grace_period if self.late_entry_grace_period is not None else 0,
+            )
+            frappe.msgprint(
+                msg,
+                indicator="orange",
+                title=_("Late Entry Grace Configuration Warning"),
+            )
+
     def get_start_and_end_dates(self, employee):
         """Returns start and end dates for checking attendance and marking absent
         return: start date = max of `process_attendance_after` and DOJ
