@@ -5,6 +5,10 @@ app_description = "Customizations for HRMS"
 app_email = "ashwinkumark59@gmail.com"
 app_license = "mit"
 
+app_include_js = [
+    "/assets/hrms_custom/js/aionion_branding.js",
+]
+
 doctype_list_js = {
     "Employee": "public/js/employee_list.js",
 }
