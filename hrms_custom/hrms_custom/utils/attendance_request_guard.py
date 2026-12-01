@@ -19,3 +19,21 @@ def has_full_day_request(attendance_name):
             if data and data.docstatus == 1 and data.reason in FULL_DAY_REASONS:
                 return True
     return False
+
+
+def has_full_day_request_for_date(employee, attendance_date):
+    """True if employee has an approved Regularization / On Duty / WFH request covering attendance_date."""
+    if not employee or not attendance_date:
+        return False
+    return bool(
+        frappe.db.exists(
+            "Attendance Request",
+            {
+                "employee": employee,
+                "docstatus": 1,
+                "reason": ["in", FULL_DAY_REASONS],
+                "from_date": ["<=", attendance_date],
+                "to_date": [">=", attendance_date],
+            },
+        )
+    )

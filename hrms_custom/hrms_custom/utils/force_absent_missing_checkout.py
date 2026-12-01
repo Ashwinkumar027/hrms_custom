@@ -1,7 +1,10 @@
 import frappe
 from frappe.utils import getdate, nowdate
 
-from hrms_custom.hrms_custom.utils.attendance_request_guard import has_full_day_request
+from hrms_custom.hrms_custom.utils.attendance_request_guard import (
+    has_full_day_request,
+    has_full_day_request_for_date,
+)
 
 LOG_PREFIX = "[ForceAbsentMissingCheckout]"
 ABSENT_REASON = "Missing final checkout (auto-closed by scheduler)"
@@ -28,7 +31,7 @@ def execute():
     corrected = 0
 
     for att in candidates:
-        if has_full_day_request(att.name):
+        if has_full_day_request(att.name) or has_full_day_request_for_date(att.employee, att.attendance_date):
             continue
         if att.get("leave_application"):
             la = frappe.db.get_value(
@@ -55,7 +58,7 @@ def execute():
             )
 
     frappe.db.commit()
-    _log(f"Done - checked {len(candidates)}, corrected {corrected} to Absent.")
+    _log(f"Done - checked {len(candidates)}, corrected {corrected} to Half Day LOP.")
 
 
 def _last_checkout_was_auto_closed(attendance_name):
@@ -94,7 +97,9 @@ def _force_absent(att):
         "Attendance",
         att.name,
         {
-            "status": "Absent",
+            "status": "Half Day",
+            "half_day_status": "Absent",
+            "leave_type": "Loss of Pay",
             "late_entry": 0,
             "early_exit": 0,
             "custom_absent_due_to_missing_checkout": 1,

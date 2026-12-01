@@ -136,22 +136,23 @@ class TestLateLopEngine(IntegrationTestCase):
             sa.insert(ignore_permissions=True)
             sa.submit()
 
-        if not frappe.db.exists(
-            "Attendance Reason Allocation",
-            {"employee": cls.emp, "attendance_reason_type": "Missed Attendance", "docstatus": 1},
-        ):
-            ara = frappe.get_doc({
-                "doctype": "Attendance Reason Allocation",
-                "applies_to": "Employee",
-                "employee": cls.emp,
-                "company": TEST_COMPANY,
-                "attendance_reason_type": "Missed Attendance",
-                "effective_from": "2026-01-01",
-                "monthly_limit": 10,
-                "period_start_day": 26,
-            })
-            ara.insert(ignore_permissions=True)
-            ara.submit()
+        for reason_type in ("Missed Attendance", "Permission"):
+            if not frappe.db.exists(
+                "Attendance Reason Allocation",
+                {"employee": cls.emp, "attendance_reason_type": reason_type, "docstatus": 1},
+            ):
+                ara = frappe.get_doc({
+                    "doctype": "Attendance Reason Allocation",
+                    "applies_to": "Employee",
+                    "employee": cls.emp,
+                    "company": TEST_COMPANY,
+                    "attendance_reason_type": reason_type,
+                    "effective_from": "2026-01-01",
+                    "monthly_limit": 10,
+                    "period_start_day": 26,
+                })
+                ara.insert(ignore_permissions=True)
+                ara.submit()
 
         frappe.db.commit()
 
@@ -274,7 +275,7 @@ class TestLateLopEngine(IntegrationTestCase):
         if not getattr(cls, "emp", None):
             return
         created_names = {}
-        for dt in ("Attendance", "Attendance Request", "Leave Application", "Leave Ledger Entry", "Leave Allocation"):
+        for dt in ("Attendance", "Attendance Request", "Leave Application", "Leave Ledger Entry", "Leave Allocation", "Employee Checkin"):
             for name in frappe.get_all(dt, filters={"employee": cls.emp}, pluck="name"):
                 created_names.setdefault(dt, []).append(name)
                 doc = frappe.get_doc(dt, name)
@@ -684,6 +685,110 @@ class TestLateLopEngine(IntegrationTestCase):
         self.assertEqual(att.custom_late_lop_applied, 1)
 
         self._make_approved_regularization("2026-11-02", ignore_validate=False)
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        att.reload()
+        self.assertEqual(att.status, "Present")
+        self.assertIsNone(att.leave_type)
+        self.assertIsNone(att.half_day_status)
+        self.assertEqual(att.custom_late_lop_applied, 0)
+        self.assertEqual(att.custom_late_grace_used, 0)
+
+    def test_t20_shift_process_runs_engine_for_current_cycle_only(self):
+        from frappe.utils import add_months, nowdate
+        today = getdate(nowdate())
+        cur_start = today.replace(day=26) if today.day >= 26 else add_months(today, -1).replace(day=26)
+        cur_date = str(cur_start)
+        prev_date = "2026-10-20"
+
+        att_prev = self._make_attendance(prev_date, in_time_hms="09:40:00")
+        ck_in = frappe.get_doc({
+            "doctype": "Employee Checkin",
+            "employee": self.emp,
+            "time": get_datetime(f"{cur_date} 09:40:00"),
+            "log_type": "IN",
+            "shift": SHIFT_MAIN,
+        }).insert(ignore_permissions=True)
+        ck_out = frappe.get_doc({
+            "doctype": "Employee Checkin",
+            "employee": self.emp,
+            "time": get_datetime(f"{cur_date} 18:30:00"),
+            "log_type": "OUT",
+            "shift": SHIFT_MAIN,
+        }).insert(ignore_permissions=True)
+
+        shift_doc = frappe.get_doc("Shift Type", SHIFT_MAIN)
+        shift_doc._process([
+            frappe._dict({
+                "employee": self.emp,
+                "shift_start": get_datetime(f"{cur_date} 09:00:00"),
+                "time": ck_in.time,
+                "log_type": "IN",
+                "name": ck_in.name,
+                "skip_auto_attendance": 0,
+                "shift_actual_start": get_datetime(f"{cur_date} 07:00:00"),
+                "shift_actual_end": get_datetime(f"{cur_date} 20:00:00"),
+                "shift_end": get_datetime(f"{cur_date} 18:00:00"),
+                "overtime_type": None,
+            }),
+            frappe._dict({
+                "employee": self.emp,
+                "shift_start": get_datetime(f"{cur_date} 09:00:00"),
+                "time": ck_out.time,
+                "log_type": "OUT",
+                "name": ck_out.name,
+                "skip_auto_attendance": 0,
+                "shift_actual_start": get_datetime(f"{cur_date} 07:00:00"),
+                "shift_actual_end": get_datetime(f"{cur_date} 20:00:00"),
+                "shift_end": get_datetime(f"{cur_date} 18:00:00"),
+                "overtime_type": None,
+            }),
+        ])
+
+        att_cur_name = frappe.db.get_value(
+            "Attendance",
+            {"employee": self.emp, "attendance_date": cur_date, "docstatus": 1},
+            "name",
+        )
+        self.assertIsNotNone(att_cur_name)
+        att_cur = frappe.get_doc("Attendance", att_cur_name)
+        att_prev.reload()
+        self.assertEqual(att_cur.status, "Half Day")
+        self.assertEqual(att_cur.leave_type, "Loss of Pay")
+        self.assertEqual(att_cur.custom_late_lop_applied, 1)
+        self.assertEqual(att_prev.status, "Present")
+        self.assertEqual(att_prev.custom_late_lop_applied, 0)
+
+    def test_t21_lop_then_approved_late_in_permission_restores_full_day_present(self):
+        att = self._make_attendance("2026-11-02", in_time_hms="09:40:00", out_time_hms="18:30:00", working_hours=8.83)
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        att.reload()
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.custom_late_lop_applied, 1)
+
+        ck = frappe.get_doc({
+            "doctype": "Employee Checkin",
+            "employee": self.emp,
+            "time": get_datetime("2026-11-02 09:40:00"),
+            "log_type": "IN",
+            "shift": SHIFT_MAIN,
+        })
+        ck.insert(ignore_permissions=True)
+
+        ar = frappe.get_doc({
+            "doctype": "Attendance Request",
+            "employee": self.emp,
+            "company": TEST_COMPANY,
+            "from_date": "2026-11-02",
+            "to_date": "2026-11-02",
+            "reason": "Late In",
+            "explanation": "Approved late in permission",
+        })
+        ar.insert(ignore_permissions=True)
+        ar.submit()
+
+        att.reload()
+        self.assertEqual(att.custom_permission_regularized, 1)
+
         evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
         att.reload()
         self.assertEqual(att.status, "Present")

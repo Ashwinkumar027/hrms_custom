@@ -1,7 +1,15 @@
 import frappe
-from frappe.utils import cint, get_datetime, getdate
+from frappe.utils import add_months, cint, get_datetime, getdate, nowdate
 
 from hrms_custom.hrms_custom.utils.late_lop_processor import LOP_LEAVE_TYPE, _get_shift_config
+
+
+def get_current_cycle_dates(reference_date=None):
+    """Return (cycle_start, cycle_end) for the 26th-to-25th payroll cycle containing reference_date."""
+    today = getdate(reference_date or nowdate())
+    start = today.replace(day=26) if today.day >= 26 else add_months(today, -1).replace(day=26)
+    end = add_months(start, 1).replace(day=25)
+    return start, end
 
 
 def evaluate_cycle(employee, cycle_start, cycle_end, apply=False):
@@ -12,6 +20,16 @@ def evaluate_cycle(employee, cycle_start, cycle_end, apply=False):
     """
     start_date = getdate(cycle_start)
     end_date = getdate(cycle_end)
+
+    if apply:
+        # Serialize concurrent cycle writers (e.g. hourly auto-attendance and force_absent)
+        # on this employee's Attendance rows in the cycle.
+        frappe.db.sql(
+            """SELECT name FROM `tabAttendance`
+               WHERE employee = %s AND docstatus = 1 AND attendance_date BETWEEN %s AND %s
+               FOR UPDATE""",
+            (employee, start_date, end_date),
+        )
 
     rows = frappe.get_all(
         "Attendance",
