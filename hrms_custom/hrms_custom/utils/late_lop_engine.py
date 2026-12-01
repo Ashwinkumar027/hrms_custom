@@ -80,28 +80,34 @@ def evaluate_cycle(employee, cycle_start, cycle_end, apply=False):
             for req in approved_requests
         )
         is_excused = bool(
-            att.leave_application
-            or is_covered_by_request
+            is_covered_by_request
             or cint(att.custom_permission_regularized)
         )
 
         minutes_late = _compute_minutes_late(att, shift_cfg)
 
-        if is_excused:
+        if att.leave_application:
+            new_status = old_status
+            new_leave_type = old_leave_type
+            new_half_day_status = old_half_day_status
+            new_lop = old_lop
+            new_grace = old_grace
+            reason = "Skipped: attendance has leave application"
+        elif is_excused:
             if old_lop == 1:
                 new_status = "Present"
                 new_leave_type = None
                 new_half_day_status = None
                 new_lop = 0
                 new_grace = 0
-                reason = "Reversed: excused by leave, permission, or attendance request"
+                reason = "Reversed: excused by permission or attendance request"
             else:
                 new_status = old_status
                 new_leave_type = old_leave_type
                 new_half_day_status = old_half_day_status
                 new_lop = old_lop
-                new_grace = old_grace
-                reason = "Excused: leave, permission, or attendance request"
+                new_grace = 0
+                reason = "Excused: permission or attendance request"
         elif old_status == "Half Day" and old_lop == 0:
             new_status = "Half Day"
             new_leave_type = old_leave_type or LOP_LEAVE_TYPE

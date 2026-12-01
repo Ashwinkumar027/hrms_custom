@@ -19,7 +19,7 @@ CYCLE_END = "2026-11-25"
 
 
 class TestLateLopEngine(IntegrationTestCase):
-    """Integration tests (T1-T14) for late_lop_engine.evaluate_cycle."""
+    """Integration tests (T01-T19) for late_lop_engine.evaluate_cycle."""
 
     @classmethod
     def setUpClass(cls):
@@ -136,62 +136,152 @@ class TestLateLopEngine(IntegrationTestCase):
             sa.insert(ignore_permissions=True)
             sa.submit()
 
+        if not frappe.db.exists(
+            "Attendance Reason Allocation",
+            {"employee": cls.emp, "attendance_reason_type": "Missed Attendance", "docstatus": 1},
+        ):
+            ara = frappe.get_doc({
+                "doctype": "Attendance Reason Allocation",
+                "applies_to": "Employee",
+                "employee": cls.emp,
+                "company": TEST_COMPANY,
+                "attendance_reason_type": "Missed Attendance",
+                "effective_from": "2026-01-01",
+                "monthly_limit": 10,
+                "period_start_day": 26,
+            })
+            ara.insert(ignore_permissions=True)
+            ara.submit()
+
         frappe.db.commit()
 
     @classmethod
     def tearDownClass(cls):
         frappe.set_user("Administrator")
         cls._cleanup_records()
+        created_names = {}
+        for ara in frappe.get_all("Attendance Reason Allocation", filters={"employee": cls.emp}, pluck="name"):
+            created_names.setdefault("Attendance Reason Allocation", []).append(ara)
+            doc = frappe.get_doc("Attendance Reason Allocation", ara)
+            if doc.docstatus == 1:
+                doc.cancel()
+            frappe.delete_doc("Attendance Reason Allocation", ara, force=1)
         for sa in frappe.get_all("Shift Assignment", filters={"employee": cls.emp}, pluck="name"):
+            created_names.setdefault("Shift Assignment", []).append(sa)
             doc = frappe.get_doc("Shift Assignment", sa)
             if doc.docstatus == 1:
                 doc.cancel()
-            doc.delete(force=True)
+            frappe.delete_doc("Shift Assignment", sa, force=1)
+        for up in frappe.get_all("User Permission", filters={"user": EMP_USER}, pluck="name"):
+            created_names.setdefault("User Permission", []).append(up)
+            frappe.delete_doc("User Permission", up, force=1)
         if getattr(cls, "emp", None) and frappe.db.exists("Employee", cls.emp):
-            frappe.db.delete("Employee", cls.emp)
+            created_names.setdefault("Employee", []).append(cls.emp)
+            frappe.delete_doc("Employee", cls.emp, force=1)
         if frappe.db.exists("User", EMP_USER):
-            frappe.db.delete("User", EMP_USER)
+            created_names.setdefault("User", []).append(EMP_USER)
+            for contact_name in frappe.get_all("Contact", filters={"email_id": EMP_USER}, pluck="name"):
+                created_names.setdefault("Contact", []).append(contact_name)
+                frappe.delete_doc("Contact", contact_name, force=1)
+            if frappe.db.exists("Notification Settings", EMP_USER):
+                created_names.setdefault("Notification Settings", []).append(EMP_USER)
+                frappe.delete_doc("Notification Settings", EMP_USER, force=1)
+            frappe.delete_doc("User", EMP_USER, force=1)
         for st in (SHIFT_MAIN, SHIFT_DISABLED):
             if frappe.db.exists("Shift Type", st):
-                frappe.db.delete("Shift Type", st)
+                created_names.setdefault("Shift Type", []).append(st)
+                frappe.delete_doc("Shift Type", st, force=1)
         for hla in frappe.get_all(
             "Holiday List Assignment",
             filters={"applicable_for": "Company", "assigned_to": TEST_COMPANY},
             pluck="name",
         ):
+            created_names.setdefault("Holiday List Assignment", []).append(hla)
             doc = frappe.get_doc("Holiday List Assignment", hla)
             if doc.docstatus == 1:
                 doc.cancel()
-            doc.delete(force=True)
+            frappe.delete_doc("Holiday List Assignment", hla, force=1)
         if frappe.db.exists("Holiday List", HOLIDAY_LIST_NAME):
-            frappe.db.delete("Holiday List", HOLIDAY_LIST_NAME)
+            created_names.setdefault("Holiday List", []).append(HOLIDAY_LIST_NAME)
+            frappe.delete_doc("Holiday List", HOLIDAY_LIST_NAME, force=1)
+        if frappe.db.table_exists("Tracora Employee") and getattr(cls, "emp", None):
+            for te in frappe.get_all("Tracora Employee", filters={"name": cls.emp}, pluck="name"):
+                created_names.setdefault("Tracora Employee", []).append(te)
+                frappe.delete_doc("Tracora Employee", te, force=1)
+        if frappe.db.table_exists("Tracora Department"):
+            for td in frappe.get_all("Tracora Department", filters={"name": ["like", f"% - {TEST_COMPANY_ABBR}"]}, pluck="name"):
+                created_names.setdefault("Tracora Department", []).append(td)
+                frappe.delete_doc("Tracora Department", td, force=1)
+        if frappe.db.table_exists("Tracora Company") and frappe.db.exists("Tracora Company", TEST_COMPANY):
+            created_names.setdefault("Tracora Company", []).append(TEST_COMPANY)
+            frappe.delete_doc("Tracora Company", TEST_COMPANY, force=1)
+        if frappe.db.exists("Company", TEST_COMPANY):
+            created_names.setdefault("Company", []).append(TEST_COMPANY)
+            frappe.delete_doc("Company", TEST_COMPANY, force=1)
+        cls._cleanup_audit_logs(created_names)
         frappe.db.commit()
+
+    @classmethod
+    def _cleanup_audit_logs(cls, created_names):
+        for dt, names in created_names.items():
+            if not names:
+                continue
+            for v in frappe.get_all("Version", filters={"ref_doctype": dt, "docname": ["in", names]}, pluck="name"):
+                frappe.delete_doc("Version", v, force=1)
+            for c in frappe.get_all("Comment", filters={"reference_doctype": dt, "reference_name": ["in", names]}, pluck="name"):
+                frappe.delete_doc("Comment", c, force=1)
+            for pl in frappe.get_all("Permission Log", filters={"for_doctype": dt, "for_document": ["in", names]}, pluck="name"):
+                frappe.delete_doc("Permission Log", pl, force=1)
+                for pl_dc in frappe.get_all(
+                    "Comment",
+                    filters={"comment_type": "Deleted", "reference_doctype": "Permission Log", "subject": f"Permission Log {pl}"},
+                    pluck="name",
+                ):
+                    frappe.delete_doc("Comment", pl_dc, force=1)
+                    for c_dd in frappe.get_all(
+                        "Deleted Document",
+                        filters={"deleted_doctype": "Comment", "deleted_name": pl_dc},
+                        pluck="name",
+                    ):
+                        frappe.delete_doc("Deleted Document", c_dd, force=1)
+                for pl_dd in frappe.get_all(
+                    "Deleted Document",
+                    filters={"deleted_doctype": "Permission Log", "deleted_name": pl},
+                    pluck="name",
+                ):
+                    frappe.delete_doc("Deleted Document", pl_dd, force=1)
+            for dd in frappe.get_all("Deleted Document", filters={"deleted_doctype": dt, "deleted_name": ["in", names]}, pluck="name"):
+                for dc in frappe.get_all(
+                    "Comment",
+                    filters={
+                        "comment_type": "Deleted",
+                        "reference_doctype": dt,
+                        "subject": ["in", [f"{dt} {n}" for n in names]],
+                    },
+                    pluck="name",
+                ):
+                    frappe.delete_doc("Comment", dc, force=1)
+                    for c_dd in frappe.get_all(
+                        "Deleted Document",
+                        filters={"deleted_doctype": "Comment", "deleted_name": dc},
+                        pluck="name",
+                    ):
+                        frappe.delete_doc("Deleted Document", c_dd, force=1)
+                frappe.delete_doc("Deleted Document", dd, force=1)
 
     @classmethod
     def _cleanup_records(cls):
         if not getattr(cls, "emp", None):
             return
-        for att in frappe.get_all("Attendance", filters={"employee": cls.emp}, pluck="name"):
-            doc = frappe.get_doc("Attendance", att)
-            if doc.docstatus == 1:
-                doc.cancel()
-            doc.delete(force=True)
-            frappe.db.delete("Version", {"ref_doctype": "Attendance", "docname": att})
-            frappe.db.delete("Comment", {"reference_doctype": "Attendance", "reference_name": att})
-        for ar in frappe.get_all("Attendance Request", filters={"employee": cls.emp}, pluck="name"):
-            doc = frappe.get_doc("Attendance Request", ar)
-            if doc.docstatus == 1:
-                doc.cancel()
-            doc.delete(force=True)
-            frappe.db.delete("Version", {"ref_doctype": "Attendance Request", "docname": ar})
-            frappe.db.delete("Comment", {"reference_doctype": "Attendance Request", "reference_name": ar})
-        for la in frappe.get_all("Leave Application", filters={"employee": cls.emp}, pluck="name"):
-            doc = frappe.get_doc("Leave Application", la)
-            if doc.docstatus == 1:
-                doc.cancel()
-            doc.delete(force=True)
-            frappe.db.delete("Version", {"ref_doctype": "Leave Application", "docname": la})
-            frappe.db.delete("Comment", {"reference_doctype": "Leave Application", "reference_name": la})
+        created_names = {}
+        for dt in ("Attendance", "Attendance Request", "Leave Application", "Leave Ledger Entry", "Leave Allocation"):
+            for name in frappe.get_all(dt, filters={"employee": cls.emp}, pluck="name"):
+                created_names.setdefault(dt, []).append(name)
+                doc = frappe.get_doc(dt, name)
+                if doc.docstatus == 1:
+                    doc.cancel()
+                frappe.delete_doc(dt, name, force=1)
+        cls._cleanup_audit_logs(created_names)
         frappe.db.commit()
 
     def setUp(self):
@@ -213,6 +303,7 @@ class TestLateLopEngine(IntegrationTestCase):
         leave_type=None,
         leave_application=None,
         half_day_status=None,
+        custom_permission_regularized=0,
     ):
         att = frappe.new_doc("Attendance")
         att.employee = self.emp
@@ -232,11 +323,13 @@ class TestLateLopEngine(IntegrationTestCase):
             att.leave_application = leave_application
         if half_day_status:
             att.half_day_status = half_day_status
+        if custom_permission_regularized:
+            att.custom_permission_regularized = custom_permission_regularized
         att.insert(ignore_permissions=True)
         att.submit()
         return att
 
-    def _make_approved_regularization(self, att_date):
+    def _make_approved_regularization(self, att_date, ignore_validate=True):
         ar = frappe.get_doc({
             "doctype": "Attendance Request",
             "employee": self.emp,
@@ -246,12 +339,15 @@ class TestLateLopEngine(IntegrationTestCase):
             "reason": "Regularization",
             "explanation": "Test regularization",
         })
-        ar.flags.ignore_validate = True
+        if ignore_validate:
+            # FORCED (validation bypassed): stock AttendanceRequest.validate blocks
+            # Regularization when a Present Attendance row already exists (Skip/ValidationError).
+            ar.flags.ignore_validate = True
         ar.insert(ignore_permissions=True)
         ar.submit()
         return ar
 
-    def _make_half_day_leave_attendance(self, att_date):
+    def _submit_half_day_leave(self, att_date):
         la = frappe.new_doc("Leave Application")
         la.employee = self.emp
         la.company = TEST_COMPANY
@@ -269,24 +365,19 @@ class TestLateLopEngine(IntegrationTestCase):
             {"employee": self.emp, "attendance_date": att_date, "docstatus": 1},
             "name",
         )
-        if att_name:
-            frappe.db.set_value(
-                "Attendance",
-                att_name,
-                {"working_hours": 3.0, "in_time": get_datetime(f"{att_date} 09:20:00"), "out_time": get_datetime(f"{att_date} 12:20:00")},
-                update_modified=False,
-            )
-            return frappe.get_doc("Attendance", att_name)
-        return self._make_attendance(
-            att_date,
-            in_time_hms="09:20:00",
-            out_time_hms="12:20:00",
-            working_hours=3.0,
-            status="Half Day",
-            leave_type="Loss of Pay",
-            leave_application=la.name,
-            half_day_status="Present",
+        return la, att_name
+
+    def _make_half_day_leave_attendance(self, att_date):
+        la, att_name = self._submit_half_day_leave(att_date)
+        self.assertIsNotNone(att_name, "Leave Application on_submit did not create Attendance row")
+        # FORCED: db.set_value sets working_hours/in_time/out_time on the leave-created row.
+        frappe.db.set_value(
+            "Attendance",
+            att_name,
+            {"working_hours": 3.0, "in_time": get_datetime(f"{att_date} 09:20:00"), "out_time": get_datetime(f"{att_date} 12:20:00")},
+            update_modified=False,
         )
+        return frappe.get_doc("Attendance", att_name), la
 
     def test_t01_arrival_0910_no_change(self):
         att = self._make_attendance("2026-11-02", in_time_hms="09:10:00")
@@ -361,8 +452,27 @@ class TestLateLopEngine(IntegrationTestCase):
         self.assertEqual(by_date["2026-11-09"].custom_late_grace_used, 0)
 
     def test_t06_approved_regularization_excuses_late_and_uses_no_grace(self):
+        # FORCED (validation bypassed): ignore_validate=True because existing Present row blocks Regularization.
         att = self._make_attendance("2026-11-02", in_time_hms="09:25:00")
-        self._make_approved_regularization("2026-11-02")
+        before_submit = (
+            att.status,
+            att.leave_type,
+            att.half_day_status,
+            att.custom_attendance_request,
+            att.custom_late_grace_used,
+            att.custom_late_lop_applied,
+        )
+        self._make_approved_regularization("2026-11-02", ignore_validate=True)
+        att.reload()
+        after_submit = (
+            att.status,
+            att.leave_type,
+            att.half_day_status,
+            att.custom_attendance_request,
+            att.custom_late_grace_used,
+            att.custom_late_lop_applied,
+        )
+        self.assertEqual(before_submit, after_submit)
         res = evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
         self.assertEqual(len(res), 1)
         att.reload()
@@ -388,7 +498,9 @@ class TestLateLopEngine(IntegrationTestCase):
         self.assertEqual(atts[5].custom_late_grace_used, 1)
 
     def test_t08_half_day_leave_untouched_even_below_hours_threshold(self):
-        att = self._make_half_day_leave_attendance("2026-11-02")
+        # FORCED: _make_half_day_leave_attendance overrides in_time/out_time/working_hours via db.set_value.
+        att, la = self._make_half_day_leave_attendance("2026-11-02")
+        self.assertEqual(att.leave_application, la.name)
         before = (att.status, att.half_day_status, att.leave_type, att.custom_late_lop_applied, att.custom_late_grace_used)
         res = evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
         self.assertEqual(len(res), 1)
@@ -439,32 +551,143 @@ class TestLateLopEngine(IntegrationTestCase):
 
     def test_t12_shift_with_late_entry_marking_disabled_untouched(self):
         att = self._make_attendance("2026-11-02", in_time_hms="09:40:00", shift=SHIFT_DISABLED)
+        ctrl = self._make_attendance("2026-11-03", in_time_hms="09:40:00", shift=SHIFT_MAIN)
         res = evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
-        self.assertEqual(res, [])
+        self.assertEqual(len(res), 1)
+        self.assertEqual(res[0]["attendance"], ctrl.name)
         att.reload()
         self.assertEqual(att.status, "Present")
         self.assertEqual(att.custom_late_lop_applied, 0)
         self.assertEqual(att.custom_late_grace_used, 0)
+        ctrl.reload()
+        self.assertEqual(ctrl.status, "Half Day")
+        self.assertEqual(ctrl.leave_type, "Loss of Pay")
+        self.assertEqual(ctrl.custom_late_lop_applied, 1)
 
     def test_t13_absent_on_leave_wfh_untouched(self):
         att_abs = self._make_attendance("2026-11-02", in_time_hms=None, out_time_hms=None, working_hours=0.0, status="Absent")
         att_ol = self._make_attendance("2026-11-03", in_time_hms=None, out_time_hms=None, working_hours=0.0, status="On Leave", leave_type="Loss of Pay")
         att_wfh = self._make_attendance("2026-11-04", in_time_hms="09:40:00", status="Work From Home")
+        ctrl = self._make_attendance("2026-11-05", in_time_hms="09:40:00", shift=SHIFT_MAIN)
         res = evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
-        self.assertEqual(res, [])
+        self.assertEqual(len(res), 1)
+        self.assertEqual(res[0]["attendance"], ctrl.name)
         for att, expected_status in ((att_abs, "Absent"), (att_ol, "On Leave"), (att_wfh, "Work From Home")):
             att.reload()
             self.assertEqual(att.status, expected_status)
             self.assertEqual(att.custom_late_lop_applied, 0)
             self.assertEqual(att.custom_late_grace_used, 0)
+        ctrl.reload()
+        self.assertEqual(ctrl.status, "Half Day")
+        self.assertEqual(ctrl.leave_type, "Loss of Pay")
+        self.assertEqual(ctrl.custom_late_lop_applied, 1)
 
     def test_t14_rows_outside_cycle_ignored(self):
         att_before = self._make_attendance("2026-10-25", in_time_hms="09:40:00")
         att_after = self._make_attendance("2026-11-26", in_time_hms="09:40:00")
+        ctrl = self._make_attendance("2026-11-02", in_time_hms="09:40:00", shift=SHIFT_MAIN)
         res = evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
-        self.assertEqual(res, [])
+        self.assertEqual(len(res), 1)
+        self.assertEqual(res[0]["attendance"], ctrl.name)
         for att in (att_before, att_after):
             att.reload()
             self.assertEqual(att.status, "Present")
             self.assertEqual(att.custom_late_lop_applied, 0)
             self.assertEqual(att.custom_late_grace_used, 0)
+        ctrl.reload()
+        self.assertEqual(ctrl.status, "Half Day")
+        self.assertEqual(ctrl.leave_type, "Loss of Pay")
+        self.assertEqual(ctrl.custom_late_lop_applied, 1)
+
+    def test_t15_permission_regularized_at_insert_excused(self):
+        att = self._make_attendance("2026-11-02", in_time_hms="09:40:00", custom_permission_regularized=1)
+        res = evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        self.assertEqual(len(res), 1)
+        att.reload()
+        self.assertEqual(att.status, "Present")
+        self.assertEqual(att.custom_late_grace_used, 0)
+        self.assertEqual(att.custom_late_lop_applied, 0)
+
+    def test_t16_lop_then_permission_regularized_reversed(self):
+        att = self._make_attendance("2026-11-02", in_time_hms="09:40:00")
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        att.reload()
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.custom_late_lop_applied, 1)
+
+        # FORCED: db.set_value sets custom_permission_regularized on submitted Attendance.
+        frappe.db.set_value("Attendance", att.name, "custom_permission_regularized", 1, update_modified=False)
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        att.reload()
+        self.assertEqual(att.status, "Present")
+        self.assertIsNone(att.leave_type)
+        self.assertIsNone(att.half_day_status)
+        self.assertEqual(att.custom_late_lop_applied, 0)
+        self.assertEqual(att.custom_late_grace_used, 0)
+
+    def test_t17_six_late_days_then_earliest_request_clears_grace_on_earliest(self):
+        dates = ["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-09"]
+        atts = [self._make_attendance(d, in_time_hms="09:20:00") for d in dates]
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+
+        # FORCED (validation bypassed): ignore_validate=True because earliest day is Present.
+        self._make_approved_regularization("2026-11-02", ignore_validate=True)
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+
+        for att in atts:
+            att.reload()
+        self.assertEqual([a.custom_late_grace_used for a in atts], [0, 1, 1, 1, 1, 1])
+        self.assertEqual([a.custom_late_lop_applied for a in atts], [0, 0, 0, 0, 0, 0])
+        self.assertEqual([a.status for a in atts], ["Present"] * 6)
+
+    def test_t18_lop_then_half_day_leave_submitted_engine_skips(self):
+        att = self._make_attendance("2026-11-02", in_time_hms="09:40:00")
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        att.reload()
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.custom_late_lop_applied, 1)
+
+        la, att_name = self._submit_half_day_leave("2026-11-02")
+        self.assertEqual(att_name, att.name)
+        att.reload()
+        self.assertEqual(att.leave_application, la.name)
+        before = (
+            att.status,
+            att.leave_type,
+            att.half_day_status,
+            att.leave_application,
+            att.custom_late_lop_applied,
+            att.custom_late_grace_used,
+        )
+
+        res = evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        self.assertEqual(len(res), 1)
+        self.assertFalse(res[0]["changed"])
+        self.assertIn("leave", res[0]["reason"].lower())
+
+        att.reload()
+        after = (
+            att.status,
+            att.leave_type,
+            att.half_day_status,
+            att.leave_application,
+            att.custom_late_lop_applied,
+            att.custom_late_grace_used,
+        )
+        self.assertEqual(before, after)
+
+    def test_t19_lop_then_real_regularization_without_ignore_validate(self):
+        att = self._make_attendance("2026-11-02", in_time_hms="09:40:00")
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        att.reload()
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.custom_late_lop_applied, 1)
+
+        self._make_approved_regularization("2026-11-02", ignore_validate=False)
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        att.reload()
+        self.assertEqual(att.status, "Present")
+        self.assertIsNone(att.leave_type)
+        self.assertIsNone(att.half_day_status)
+        self.assertEqual(att.custom_late_lop_applied, 0)
+        self.assertEqual(att.custom_late_grace_used, 0)
