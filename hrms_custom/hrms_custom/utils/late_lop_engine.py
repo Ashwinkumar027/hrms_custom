@@ -237,3 +237,114 @@ def _compute_minutes_late(att, shift_cfg):
     shift_start_dt = get_datetime(f"{att_date} {shift_cfg.start_time}")
     in_time_dt = get_datetime(att.in_time)
     return (in_time_dt - shift_start_dt).total_seconds() / 60.0
+
+
+def rejudge_cycle_report(cycle_start="2026-10-26", cycle_end="2026-11-25", apply=False):
+    """Run evaluate_cycle across all employees with Attendance in [cycle_start, cycle_end].
+
+    Includes leavers for the days they worked. Excludes rows with leave_application
+    from deduction counts (rows with leave_application keep custom_late_lop_applied=1
+    after R1). Never commits.
+    """
+    start_date = getdate(cycle_start)
+    end_date = getdate(cycle_end)
+
+    att_rows = frappe.get_all(
+        "Attendance",
+        filters={
+            "docstatus": 1,
+            "status": ["in", ["Present", "Half Day"]],
+            "attendance_date": ["between", [start_date, end_date]],
+        },
+        fields=["name", "employee", "leave_application"],
+    )
+
+    if not att_rows:
+        return {
+            "cycle_start": start_date,
+            "cycle_end": end_date,
+            "apply": bool(apply),
+            "employees": [],
+            "totals": {
+                "employees": 0,
+                "changed_rows": 0,
+                "old_lop_half_days": 0.0,
+                "new_lop_half_days": 0.0,
+                "delta_lop_half_days": 0.0,
+            },
+        }
+
+    leave_att_names = {r.name for r in att_rows if r.get("leave_application")}
+    emp_ids = sorted({r.employee for r in att_rows if r.get("employee")})
+
+    emp_meta = {
+        e.name: e
+        for e in frappe.get_all(
+            "Employee",
+            filters={"name": ["in", emp_ids]},
+            fields=["name", "employee_name", "status", "relieving_date"],
+        )
+    }
+    lwp_types = set(
+        frappe.get_all("Leave Type", filters={"is_lwp": 1}, pluck="name") or [LOP_LEAVE_TYPE]
+    )
+
+    employees_out = []
+    total_changed = 0
+    total_old_lop = 0.0
+    total_new_lop = 0.0
+
+    for emp_id in emp_ids:
+        all_decisions = evaluate_cycle(emp_id, start_date, end_date, apply=apply)
+        non_leave_rows = [r for r in all_decisions if r["attendance"] not in leave_att_names]
+        if not non_leave_rows:
+            continue
+
+        meta = emp_meta.get(emp_id) or frappe._dict()
+        changed_rows = sum(1 for r in non_leave_rows if r["changed"])
+        grace_days_used = sum(1 for r in non_leave_rows if r["new_late_grace_used"] == 1)
+        old_lop_half_days = 0.5 * sum(
+            1
+            for r in non_leave_rows
+            if r["old_status"] == "Half Day" and r["old_leave_type"] in lwp_types
+        )
+        new_lop_half_days = 0.5 * sum(
+            1
+            for r in non_leave_rows
+            if r["new_status"] == "Half Day" and r["new_leave_type"] in lwp_types
+        )
+        delta_lop_half_days = new_lop_half_days - old_lop_half_days
+
+        total_changed += changed_rows
+        total_old_lop += old_lop_half_days
+        total_new_lop += new_lop_half_days
+
+        employees_out.append(
+            {
+                "employee": emp_id,
+                "employee_name": meta.get("employee_name"),
+                "status": meta.get("status"),
+                "relieving_date": meta.get("relieving_date"),
+                "evaluated_rows": len(non_leave_rows),
+                "changed_rows": changed_rows,
+                "grace_days_used": grace_days_used,
+                "old_lop_half_days": old_lop_half_days,
+                "new_lop_half_days": new_lop_half_days,
+                "delta_lop_half_days": delta_lop_half_days,
+                "rows": non_leave_rows,
+            }
+        )
+
+    return {
+        "cycle_start": start_date,
+        "cycle_end": end_date,
+        "apply": bool(apply),
+        "employees": employees_out,
+        "totals": {
+            "employees": len(employees_out),
+            "changed_rows": total_changed,
+            "old_lop_half_days": total_old_lop,
+            "new_lop_half_days": total_new_lop,
+            "delta_lop_half_days": total_new_lop - total_old_lop,
+        },
+    }

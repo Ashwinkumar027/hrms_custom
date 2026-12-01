@@ -3,7 +3,7 @@ import frappe
 from frappe.tests.classes.integration_test_case import IntegrationTestCase
 from frappe.utils import get_datetime, getdate
 
-from hrms_custom.hrms_custom.utils.late_lop_engine import evaluate_cycle
+from hrms_custom.hrms_custom.utils.late_lop_engine import evaluate_cycle, rejudge_cycle_report
 
 TEST_COMPANY = "_Test Late LOP Company"
 TEST_COMPANY_ABBR = "_TLLC"
@@ -838,3 +838,61 @@ class TestLateLopEngine(IntegrationTestCase):
         self.assertEqual(att_late.custom_late_lop_applied, 0)
         self.assertEqual(att_late.custom_late_grace_used, 0)
         self.assertTrue(ck_out.name)
+
+    def test_t23_rejudge_report_dry_run_includes_leaver_and_writes_nothing(self):
+        att_grace = self._make_attendance("2026-11-02", in_time_hms="09:20:00")
+        att_lop = self._make_attendance("2026-11-03", in_time_hms="09:40:00")
+
+        # FORCED: db.set_value marks test employee as Left to verify leaver inclusion.
+        frappe.db.set_value(
+            "Employee",
+            self.emp,
+            {"status": "Left", "relieving_date": "2026-11-15"},
+            update_modified=False,
+        )
+        try:
+            report = rejudge_cycle_report(CYCLE_START, CYCLE_END, apply=False)
+        finally:
+            frappe.db.set_value(
+                "Employee",
+                self.emp,
+                {"status": "Active", "relieving_date": None},
+                update_modified=False,
+            )
+
+        emp_rows = [e for e in report["employees"] if e["employee"] == self.emp]
+        self.assertEqual(len(emp_rows), 1)
+        emp_row = emp_rows[0]
+        self.assertEqual(emp_row["status"], "Left")
+        self.assertEqual(emp_row["changed_rows"], 2)
+        self.assertEqual(emp_row["grace_days_used"], 1)
+        self.assertEqual(emp_row["old_lop_half_days"], 0.0)
+        self.assertEqual(emp_row["new_lop_half_days"], 0.5)
+        self.assertEqual(emp_row["delta_lop_half_days"], 0.5)
+
+        att_grace.reload()
+        att_lop.reload()
+        self.assertEqual(att_grace.status, "Present")
+        self.assertEqual(att_grace.custom_late_grace_used, 0)
+        self.assertEqual(att_lop.status, "Present")
+        self.assertEqual(att_lop.custom_late_lop_applied, 0)
+
+    def test_t24_rejudge_report_excludes_leave_application_rows_from_deduction_counts(self):
+        att_leave = self._make_attendance("2026-11-02", in_time_hms="09:40:00")
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        la, _ = self._submit_half_day_leave("2026-11-02")
+        att_leave.reload()
+        self.assertEqual(att_leave.leave_application, la.name)
+        self.assertEqual(att_leave.custom_late_lop_applied, 1)
+
+        self._make_attendance("2026-11-03", in_time_hms="09:40:00")
+
+        report = rejudge_cycle_report(CYCLE_START, CYCLE_END, apply=False)
+        emp_rows = [e for e in report["employees"] if e["employee"] == self.emp]
+        self.assertEqual(len(emp_rows), 1)
+        emp_row = emp_rows[0]
+        self.assertEqual(emp_row["evaluated_rows"], 1)
+        self.assertEqual(emp_row["changed_rows"], 1)
+        self.assertEqual(emp_row["old_lop_half_days"], 0.0)
+        self.assertEqual(emp_row["new_lop_half_days"], 0.5)
+        self.assertEqual(emp_row["delta_lop_half_days"], 0.5)
