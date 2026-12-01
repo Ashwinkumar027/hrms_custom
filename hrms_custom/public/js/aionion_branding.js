@@ -69,6 +69,11 @@
 	}
 
 	applyBranding();
+	setTimeout(applyBranding, 500);
+	setTimeout(applyBranding, 1500);
+	if (window.jQuery) {
+		jQuery(document).on("page-change", applyBranding);
+	}
 
 	const titleElem = document.querySelector("title");
 	if (titleElem) {
