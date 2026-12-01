@@ -796,3 +796,45 @@ class TestLateLopEngine(IntegrationTestCase):
         self.assertIsNone(att.half_day_status)
         self.assertEqual(att.custom_late_lop_applied, 0)
         self.assertEqual(att.custom_late_grace_used, 0)
+
+    def test_t22_missing_checkout_after_late_lop_clears_late_flags_and_not_reversed_by_permission(self):
+        from frappe.utils import add_to_date, nowdate
+        import hrms_custom.hrms_custom.utils.force_absent_missing_checkout as famc
+
+        past_date = str(add_to_date(nowdate(), days=-2))
+        cycle_start = str(add_to_date(nowdate(), days=-10))
+        cycle_end = str(add_to_date(nowdate(), days=10))
+
+        att_late = self._make_attendance(past_date, in_time_hms="09:40:00")
+        ck_out = frappe.get_doc({
+            "doctype": "Employee Checkin",
+            "employee": self.emp,
+            "time": get_datetime(f"{past_date} 18:00:00"),
+            "log_type": "OUT",
+            "custom_auto_closed": 1,
+        }).insert(ignore_permissions=True)
+        # FORCED: db.set_value links Employee Checkin to submitted Attendance.
+        frappe.db.set_value("Employee Checkin", ck_out.name, "attendance", att_late.name, update_modified=False)
+
+        evaluate_cycle(self.emp, cycle_start, cycle_end, apply=True)
+        att_late.reload()
+        self.assertEqual(att_late.custom_late_lop_applied, 1)
+
+        famc.execute()
+        att_late.reload()
+        self.assertEqual(att_late.status, "Half Day")
+        self.assertEqual(att_late.leave_type, "Loss of Pay")
+        self.assertEqual(att_late.custom_absent_due_to_missing_checkout, 1)
+        self.assertEqual(att_late.custom_late_lop_applied, 0)
+        self.assertEqual(att_late.custom_late_grace_used, 0)
+
+        # FORCED: db.set_value sets custom_permission_regularized on submitted Attendance.
+        frappe.db.set_value("Attendance", att_late.name, "custom_permission_regularized", 1, update_modified=False)
+        evaluate_cycle(self.emp, cycle_start, cycle_end, apply=True)
+        att_late.reload()
+        self.assertEqual(att_late.status, "Half Day")
+        self.assertEqual(att_late.leave_type, "Loss of Pay")
+        self.assertEqual(att_late.custom_absent_due_to_missing_checkout, 1)
+        self.assertEqual(att_late.custom_late_lop_applied, 0)
+        self.assertEqual(att_late.custom_late_grace_used, 0)
+        self.assertTrue(ck_out.name)

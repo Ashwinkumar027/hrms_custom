@@ -104,6 +104,8 @@ def _force_absent(att):
             "early_exit": 0,
             "custom_absent_due_to_missing_checkout": 1,
             "custom_absent_reason": ABSENT_REASON,
+            "custom_late_lop_applied": 0,
+            "custom_late_grace_used": 0,
         },
         update_modified=False,
     )

@@ -51,6 +51,7 @@ def evaluate_cycle(employee, cycle_start, cycle_end, apply=False):
             "custom_permission_regularized",
             "custom_late_lop_applied",
             "custom_late_grace_used",
+            "custom_absent_due_to_missing_checkout",
         ],
         order_by="attendance_date asc, name asc",
     )
@@ -111,6 +112,13 @@ def evaluate_cycle(employee, cycle_start, cycle_end, apply=False):
             new_lop = old_lop
             new_grace = old_grace
             reason = "Skipped: attendance has leave application"
+        elif cint(att.custom_absent_due_to_missing_checkout):
+            new_status = old_status
+            new_leave_type = old_leave_type
+            new_half_day_status = old_half_day_status
+            new_lop = 0
+            new_grace = 0
+            reason = "Skipped: missing checkout Half Day LOP"
         elif is_excused:
             if old_lop == 1:
                 new_status = "Present"
