@@ -43,9 +43,10 @@
 			"organization": "setup",
 		};
 
-		document.querySelectorAll(".desktop-icon, .icon-box, [data-icon-name]").forEach((el) => {
-			const labelEl = el.querySelector(".desktop-icon-label, .icon-title, .case-label");
+		document.querySelectorAll("a.desktop-icon, .desktop-icon").forEach((el) => {
+			const labelEl = el.querySelector(".icon-title, .desktop-icon-label, .case-label");
 			const rawLabel = (
+				el.getAttribute("data-id") ||
 				el.getAttribute("data-icon-name") ||
 				el.getAttribute("data-name") ||
 				(labelEl ? labelEl.textContent : "") ||
@@ -56,8 +57,7 @@
 			const key = rawLabel.toLowerCase();
 			const mappedModule = labelToModule[key] || key;
 			if (blockedSet.has(key) || blockedSet.has(mappedModule)) {
-				const wrapper = el.closest(".desktop-icon-wrapper, .icon-wrapper") || el;
-				wrapper.style.display = "none";
+				el.style.setProperty("display", "none", "important");
 			}
 		});
 	}
