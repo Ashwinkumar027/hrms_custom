@@ -3,6 +3,11 @@ import frappe
 
 def extend_bootinfo(bootinfo):
 	"""Remove unwanted items (Roster, Shift Request, Overtime) from desk sidebar items for all users."""
+	try:
+		if hasattr(bootinfo, "user") and isinstance(bootinfo.user, dict) and frappe.session.user != "Guest":
+			bootinfo.user["block_modules"] = frappe.get_cached_doc("User", frappe.session.user).get_blocked_modules()
+	except Exception:
+		pass
 	excluded_labels = {"Roster", "Shift Request", "Overtime", "Overtime Type", "Overtime Slip"}
 	if hasattr(bootinfo, "workspace_sidebar_item") and isinstance(bootinfo.workspace_sidebar_item, dict):
 		for key, sb in bootinfo.workspace_sidebar_item.items():
