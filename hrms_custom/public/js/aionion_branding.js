@@ -41,6 +41,7 @@
 			"erpnext settings": "setup",
 			"framework": "core",
 			"organization": "setup",
+			"aionion insurance": "aionion custom",
 		};
 
 		document.querySelectorAll("a.desktop-icon, .desktop-icon").forEach((el) => {
