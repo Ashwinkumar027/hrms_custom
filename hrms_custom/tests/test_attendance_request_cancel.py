@@ -19,6 +19,14 @@ class TestAttendanceRequestCancel(IntegrationTestCase):
         cls._suite_start_time = frappe.utils.now_datetime()
         frappe.set_user("Administrator")
 
+        cls._before_wapr = set(frappe.get_all("Workflow Action Permitted Role", pluck="name"))
+        cls._before_deleted_comments = set(
+            frappe.get_all("Comment", filters={"comment_type": "Deleted"}, pluck="name")
+        )
+        cls._before_deleted_docs = set(frappe.get_all("Deleted Document", pluck="name"))
+        cls._before_pwa = set(frappe.get_all("PWA Notification", pluck="name"))
+        cls._before_wa = set(frappe.get_all("Workflow Action", pluck="name"))
+        cls._deleted_targets = []
         cls._created_reason_types = []
         cls._created_reasons = []
 
@@ -181,8 +189,27 @@ class TestAttendanceRequestCancel(IntegrationTestCase):
         frappe.clear_cache()
 
     @classmethod
+    def _delete_audit_rows_for_names(cls, names):
+        if not names:
+            return
+        for dt, col in (
+            ("Version", "docname"),
+            ("Comment", "reference_name"),
+            ("Deleted Document", "deleted_name"),
+            ("Permission Log", "for_document"),
+            ("User Permission", "for_value"),
+            ("PWA Notification", "reference_document_name"),
+            ("Workflow Action", "reference_name"),
+        ):
+            if frappe.db.exists("DocType", dt) and frappe.db.has_column(dt, col):
+                for row_name in frappe.get_all(dt, filters={col: ["in", names]}, pluck="name"):
+                    if frappe.db.exists(dt, row_name):
+                        frappe.delete_doc(dt, row_name, force=True, ignore_permissions=True)
+
+    @classmethod
     def _cleanup_emp_records(cls):
         frappe.set_user("Administrator")
+        deleted_names = []
         for name in frappe.get_all(
             "Attendance Request", filters={"company": TEST_COMPANY}, pluck="name"
         ):
@@ -190,6 +217,7 @@ class TestAttendanceRequestCancel(IntegrationTestCase):
             if doc.docstatus == 1:
                 doc.cancel()
             doc.delete(force=True)
+            deleted_names.append(name)
 
         for name in frappe.get_all(
             "Attendance", filters={"employee": cls.emp}, pluck="name"
@@ -198,6 +226,7 @@ class TestAttendanceRequestCancel(IntegrationTestCase):
             if doc.docstatus == 1:
                 doc.cancel()
             doc.delete(force=True)
+            deleted_names.append(name)
 
         for name in frappe.get_all(
             "Leave Application", filters={"employee": cls.emp}, pluck="name"
@@ -206,15 +235,23 @@ class TestAttendanceRequestCancel(IntegrationTestCase):
             if doc.docstatus == 1:
                 doc.cancel()
             doc.delete(force=True)
+            deleted_names.append(name)
 
         for name in frappe.get_all(
             "Employee Checkin", filters={"employee": cls.emp}, pluck="name"
         ):
             frappe.delete_doc("Employee Checkin", name, force=True, ignore_permissions=True)
+            deleted_names.append(name)
+
+        cls._deleted_targets.extend(deleted_names)
+        cls._delete_audit_rows_for_names(deleted_names)
 
     @classmethod
     def tearDownClass(cls):
+        frappe.set_user("Administrator")
         cls._cleanup_emp_records()
+
+        deleted_targets = list(cls._deleted_targets)
 
         for name in frappe.get_all(
             "Attendance Reason Allocation", filters={"company": TEST_COMPANY}, pluck="name"
@@ -223,6 +260,7 @@ class TestAttendanceRequestCancel(IntegrationTestCase):
             if doc.docstatus == 1:
                 doc.cancel()
             doc.delete(force=True)
+            deleted_targets.append(name)
 
         for name in frappe.get_all(
             "Holiday List Assignment", filters={"assigned_to": TEST_COMPANY}, pluck="name"
@@ -231,6 +269,7 @@ class TestAttendanceRequestCancel(IntegrationTestCase):
             if doc.docstatus == 1:
                 doc.cancel()
             doc.delete(force=True)
+            deleted_targets.append(name)
 
         for name in frappe.get_all(
             "Shift Assignment", filters={"employee": cls.emp}, pluck="name"
@@ -239,38 +278,70 @@ class TestAttendanceRequestCancel(IntegrationTestCase):
             if doc.docstatus == 1:
                 doc.cancel()
             doc.delete(force=True)
+            deleted_targets.append(name)
 
         for r_name in cls._created_reasons:
             if frappe.db.exists("Attendance Reason", r_name):
                 frappe.delete_doc("Attendance Reason", r_name, force=True, ignore_permissions=True)
+                deleted_targets.append(r_name)
 
         for rt in cls._created_reason_types:
             if frappe.db.exists("Attendance Reason Type", rt):
                 frappe.delete_doc("Attendance Reason Type", rt, force=True, ignore_permissions=True)
+                deleted_targets.append(rt)
 
         if frappe.db.exists("Leave Type", LEAVE_TYPE_NAME):
             frappe.delete_doc("Leave Type", LEAVE_TYPE_NAME, force=True, ignore_permissions=True)
+            deleted_targets.append(LEAVE_TYPE_NAME)
 
-        if frappe.db.exists("Employee", cls.emp):
+        if getattr(cls, "emp", None) and frappe.db.exists("Employee", cls.emp):
             frappe.delete_doc("Employee", cls.emp, force=True, ignore_permissions=True)
+            deleted_targets.append(cls.emp)
+
+        if getattr(cls, "emp", None) and frappe.db.table_exists("Tracora Employee") and frappe.db.exists("Tracora Employee", cls.emp):
+            frappe.delete_doc("Tracora Employee", cls.emp, force=True, ignore_permissions=True)
 
         if frappe.db.exists("Shift Type", SHIFT_TYPE_NAME):
             frappe.delete_doc("Shift Type", SHIFT_TYPE_NAME, force=True, ignore_permissions=True)
+            deleted_targets.append(SHIFT_TYPE_NAME)
 
         if frappe.db.exists("Holiday List", HOLIDAY_LIST_NAME):
             frappe.delete_doc("Holiday List", HOLIDAY_LIST_NAME, force=True, ignore_permissions=True)
+            deleted_targets.append(HOLIDAY_LIST_NAME)
 
         if frappe.db.exists("Company", TEST_COMPANY):
             frappe.delete_doc("Company", TEST_COMPANY, force=True, ignore_permissions=True)
+            deleted_targets.append(TEST_COMPANY)
 
-        frappe.db.sql(
-            "DELETE FROM `tabComment` WHERE creation >= %s AND reference_doctype IN ('Attendance Request', 'Attendance', 'Employee', 'Company', 'Leave Application')",
-            (cls._suite_start_time,),
+        cls._delete_audit_rows_for_names(list(set(deleted_targets)))
+
+        after_pwa = set(frappe.get_all("PWA Notification", pluck="name"))
+        for pwa_name in sorted(after_pwa - getattr(cls, "_before_pwa", after_pwa)):
+            if frappe.db.exists("PWA Notification", pwa_name):
+                frappe.delete_doc("PWA Notification", pwa_name, force=True, ignore_permissions=True)
+
+        after_wa = set(frappe.get_all("Workflow Action", pluck="name"))
+        for wa_name in sorted(after_wa - getattr(cls, "_before_wa", after_wa)):
+            if frappe.db.exists("Workflow Action", wa_name):
+                frappe.delete_doc("Workflow Action", wa_name, force=True, ignore_permissions=True)
+
+        after_deleted_comments = set(
+            frappe.get_all("Comment", filters={"comment_type": "Deleted"}, pluck="name")
         )
-        frappe.db.sql(
-            "DELETE FROM `tabVersion` WHERE creation >= %s AND ref_doctype IN ('Attendance Request', 'Attendance', 'Employee', 'Company', 'Leave Application')",
-            (cls._suite_start_time,),
-        )
+        for c_name in sorted(after_deleted_comments - getattr(cls, "_before_deleted_comments", after_deleted_comments)):
+            if frappe.db.exists("Comment", c_name):
+                frappe.delete_doc("Comment", c_name, force=True, ignore_permissions=True)
+
+        after_deleted_docs = set(frappe.get_all("Deleted Document", pluck="name"))
+        for dd_name in sorted(after_deleted_docs - getattr(cls, "_before_deleted_docs", after_deleted_docs)):
+            if frappe.db.exists("Deleted Document", dd_name):
+                frappe.delete_doc("Deleted Document", dd_name, force=True, ignore_permissions=True)
+
+        after_wapr = set(frappe.get_all("Workflow Action Permitted Role", pluck="name"))
+        orphaned_wapr = sorted(after_wapr - getattr(cls, "_before_wapr", after_wapr))
+        if orphaned_wapr:
+            frappe.db.sql("DELETE FROM `tabWorkflow Action Permitted Role` WHERE name IN %s", (tuple(orphaned_wapr),))
+
         frappe.db.commit()
         super().tearDownClass()
 
@@ -345,10 +416,11 @@ class TestAttendanceRequestCancel(IntegrationTestCase):
         self.assertEqual(att.half_day_status, "Absent")
         self.assertIsNone(att.custom_attendance_request)
 
-    def test_t2_regularization_half_day_missing_checkout_cancel_gives_absent(self):
-        """T2: Half Day with custom_absent_due_to_missing_checkout=1 -> Present -> cancel -> Absent."""
+    def test_t2_regularization_half_day_missing_checkout_cancel_restores_half_day_lop(self):
+        """T2: Half Day with custom_absent_due_to_missing_checkout=1 -> Present -> cancel -> Half Day + Loss of Pay."""
         d = self._d(1)
         att = self._make_attendance(d, "Half Day", half_day_status="Absent", missing_checkout=1)
+        initial_reason = att.custom_absent_reason
 
         ar = self._make_and_submit_ar("Regularization", d)
         att.reload()
@@ -356,9 +428,13 @@ class TestAttendanceRequestCancel(IntegrationTestCase):
 
         ar.cancel()
         att.reload()
-        self.assertEqual(att.status, "Absent")
+        self.assertEqual(att.status, "Half Day")
         self.assertEqual(att.half_day_status, "Absent")
+        self.assertEqual(att.leave_type, "Loss of Pay")
+        self.assertEqual(att.custom_absent_due_to_missing_checkout, 1)
+        self.assertEqual(att.custom_absent_reason, initial_reason)
         self.assertIsNone(att.custom_attendance_request)
+        self.assertIsNone(att.attendance_request)
 
     def test_t3_linked_row_with_leave_application_keeps_status_clears_link(self):
         """T3 (forced-state test): Linked row with leave_application keeps status and clears custom_attendance_request."""
@@ -446,6 +522,7 @@ class TestAttendanceRequestCancel(IntegrationTestCase):
         d1, d2, d3 = self._d(3), self._d(2), self._d(1)
         att1 = self._make_attendance(d1, "Half Day", half_day_status="Absent", missing_checkout=0)
         att2 = self._make_attendance(d2, "Half Day", half_day_status="Absent", missing_checkout=1)
+        initial_reason_2 = att2.custom_absent_reason
         att3 = self._make_attendance(d3, "Absent", half_day_status=None, missing_checkout=0)
 
         ar = self._make_and_submit_ar("Regularization", d1, to_date=d3, ignore_validate=True)
@@ -459,7 +536,12 @@ class TestAttendanceRequestCancel(IntegrationTestCase):
         att2.reload()
         att3.reload()
         self.assertEqual(att1.status, "Half Day")
-        self.assertEqual(att2.status, "Absent")
+        self.assertEqual(att2.status, "Half Day")
+        self.assertEqual(att2.half_day_status, "Absent")
+        self.assertEqual(att2.leave_type, "Loss of Pay")
+        self.assertEqual(att2.custom_absent_due_to_missing_checkout, 1)
+        self.assertEqual(att2.custom_absent_reason, initial_reason_2)
+        self.assertIsNone(att2.attendance_request)
         self.assertEqual(att3.status, "Absent")
         for att in (att1, att2, att3):
             self.assertIsNone(att.custom_attendance_request)
