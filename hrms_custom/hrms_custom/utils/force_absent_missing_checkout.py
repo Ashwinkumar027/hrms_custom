@@ -1,3 +1,4 @@
+import time
 import frappe
 from frappe.utils import getdate, nowdate
 
@@ -19,6 +20,7 @@ def execute():
             "custom_absent_due_to_missing_checkout": ["!=", 1],
         },
         fields=["name", "employee", "employee_name", "attendance_date", "leave_application"],
+        order_by="employee asc, attendance_date asc, name asc",
     )
 
     if not candidates:
@@ -80,29 +82,42 @@ def cint_safe(value):
         return 0
 
 
-def _force_absent(att):
-    _locked = frappe.db.sql(
-        "SELECT docstatus FROM `tabAttendance` WHERE name=%s FOR UPDATE",
-        att.name,
-    )
-    current_docstatus = _locked[0][0] if _locked else None
-    if current_docstatus != 1:
-        _log(f"Skipped {att.name} - docstatus changed to {current_docstatus} before update")
-        return False
+def _is_deadlock_error(exc):
+    if isinstance(exc, frappe.QueryDeadlockError):
+        return True
+    args = getattr(exc, "args", ())
+    return bool(args and args[0] == 1213)
 
-    frappe.db.set_value(
-        "Attendance",
-        att.name,
-        {
-            "status": "Absent",
-            "late_entry": 0,
-            "early_exit": 0,
-            "custom_absent_due_to_missing_checkout": 1,
-            "custom_absent_reason": ABSENT_REASON,
-        },
-        update_modified=False,
-    )
-    return True
+
+def _force_absent(att, max_retries=3):
+    for attempt in range(1, max_retries + 1):
+        try:
+            _locked = frappe.db.sql(
+                "SELECT docstatus FROM `tabAttendance` WHERE name=%s FOR UPDATE",
+                att.name,
+            )
+            current_docstatus = _locked[0][0] if _locked else None
+            if current_docstatus != 1:
+                _log(f"Skipped {att.name} - docstatus changed to {current_docstatus} before update")
+                return False
+
+            frappe.db.set_value(
+                "Attendance",
+                att.name,
+                {
+                    "status": "Absent",
+                    "late_entry": 0,
+                    "early_exit": 0,
+                    "custom_absent_due_to_missing_checkout": 1,
+                    "custom_absent_reason": ABSENT_REASON,
+                },
+                update_modified=False,
+            )
+            return True
+        except Exception as exc:
+            if not _is_deadlock_error(exc) or attempt >= max_retries:
+                raise
+            time.sleep(0.05 * attempt)
 
 
 def _log(msg):
