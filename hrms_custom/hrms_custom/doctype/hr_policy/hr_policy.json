@@ -7,6 +7,8 @@
  "engine": "InnoDB",
  "field_order": [
   "policy_name",
+  "slug",
+  "deep_link",
   "policy_pdf",
   "is_active",
   "companies"
@@ -19,6 +21,19 @@
    "label": "Policy Name",
    "reqd": 1,
    "unique": 1
+  },
+  {
+   "fieldname": "slug",
+   "fieldtype": "Data",
+   "label": "URL Slug",
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "deep_link",
+   "fieldtype": "Data",
+   "label": "Deep Link",
+   "read_only": 1
   },
   {
    "fieldname": "policy_pdf",
@@ -44,7 +59,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-06-23 21:44:21.018814",
+ "modified": "2026-12-02 09:38:00.000000",
  "modified_by": "Administrator",
  "module": "HRMS custom",
  "name": "HR Policy",

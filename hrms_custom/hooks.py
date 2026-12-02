@@ -9,6 +9,10 @@ app_include_js = [
     "/assets/hrms_custom/js/aionion_branding.js",
 ]
 
+website_route_rules = [
+    {"from_route": "/policies/<slug>", "to_route": "policies"},
+]
+
 doctype_list_js = {
     "Employee": "public/js/employee_list.js",
 }

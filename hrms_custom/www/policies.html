@@ -1,0 +1,284 @@
+{% extends "templates/web.html" %}
+
+{% block title %}{{ selected_policy.policy_name if selected_policy else "HR Policies" }} - Aionion HR{% endblock %}
+
+{% block page_content %}
+<style>
+	.policy-shell {
+		max-width: 1020px;
+		margin: 0 auto;
+		padding: 28px 16px 48px;
+		font-family: inherit;
+	}
+	.policy-header-card {
+		background: linear-gradient(135deg, #ffffff 0%, #f8fafc 100%);
+		border: 1px solid #e2e8f0;
+		border-radius: 12px;
+		padding: 20px 24px;
+		margin-bottom: 20px;
+		box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+	}
+	.policy-back-link {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		font-size: 13px;
+		font-weight: 500;
+		color: #64748b;
+		text-decoration: none;
+		margin-bottom: 6px;
+	}
+	.policy-back-link:hover {
+		color: #0f172a;
+		text-decoration: none;
+	}
+	.policy-title {
+		font-size: 24px;
+		font-weight: 700;
+		color: #0f172a;
+		margin: 0 0 8px 0;
+	}
+	.emp-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 8px;
+		background: #f1f5f9;
+		color: #334155;
+		padding: 5px 12px;
+		border-radius: 999px;
+		font-size: 12.5px;
+		font-weight: 500;
+	}
+	.status-pill {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		padding: 7px 14px;
+		border-radius: 999px;
+		font-size: 13px;
+		font-weight: 600;
+	}
+	.status-pill.signed {
+		background: #dcfce7;
+		color: #166534;
+		border: 1px solid #86efac;
+	}
+	.status-pill.pending {
+		background: #fef3c7;
+		color: #92400e;
+		border: 1px solid #fcd34d;
+	}
+	.pdf-frame-card {
+		background: #ffffff;
+		border: 1px solid #e2e8f0;
+		border-radius: 12px;
+		padding: 10px;
+		margin-bottom: 20px;
+		box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+		height: 75vh;
+		min-height: 540px;
+	}
+	.pdf-frame-card iframe {
+		width: 100%;
+		height: 100%;
+		border: 1px solid #f1f5f9;
+		border-radius: 8px;
+		background: #f8fafc;
+	}
+	.ack-card {
+		background: #ffffff;
+		border: 2px solid #2563eb;
+		border-radius: 12px;
+		padding: 18px 24px;
+		box-shadow: 0 4px 14px rgba(37, 99, 235, 0.08);
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 16px;
+	}
+	.ack-check-label {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		font-size: 14.5px;
+		font-weight: 600;
+		color: #1e293b;
+		cursor: pointer;
+		margin: 0;
+	}
+	.ack-check-label input[type="checkbox"] {
+		width: 18px;
+		height: 18px;
+		accent-color: #2563eb;
+		cursor: pointer;
+	}
+	.ack-btn {
+		background: #2563eb;
+		color: #ffffff;
+		border: none;
+		border-radius: 8px;
+		padding: 10px 22px;
+		font-size: 14px;
+		font-weight: 600;
+		cursor: pointer;
+		transition: background 0.15s ease;
+	}
+	.ack-btn:hover:not(:disabled) {
+		background: #1d4ed8;
+	}
+	.ack-btn:disabled {
+		opacity: 0.65;
+		cursor: not-allowed;
+	}
+	.policy-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+		gap: 16px;
+	}
+	.policy-card {
+		display: flex;
+		flex-direction: column;
+		justify-content: space-between;
+		background: #ffffff;
+		border: 1px solid #e2e8f0;
+		border-radius: 12px;
+		padding: 20px;
+		text-decoration: none !important;
+		transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+		box-shadow: 0 2px 6px rgba(15, 23, 42, 0.03);
+	}
+	.policy-card:hover {
+		transform: translateY(-2px);
+		border-color: #93c5fd;
+		box-shadow: 0 8px 20px rgba(37, 99, 235, 0.08);
+	}
+	.policy-card-title {
+		font-size: 17px;
+		font-weight: 700;
+		color: #0f172a;
+		margin-bottom: 6px;
+	}
+	.policy-card-slug {
+		font-size: 12px;
+		color: #64748b;
+		margin-bottom: 16px;
+	}
+	.policy-card-footer {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		padding-top: 12px;
+		border-top: 1px solid #f1f5f9;
+	}
+	.policy-open-cta {
+		font-size: 13px;
+		font-weight: 600;
+		color: #2563eb;
+	}
+</style>
+
+<div class="policy-shell">
+	{% if error_msg %}
+		<div class="alert alert-warning" style="border-radius: 10px;">{{ error_msg }}</div>
+	{% elif selected_policy %}
+		<div class="policy-header-card d-flex justify-content-between align-items-center flex-wrap gap-3">
+			<div>
+				<a href="/policies" class="policy-back-link">&larr; All HR Policies</a>
+				<h1 class="policy-title">{{ selected_policy.policy_name }}</h1>
+				<div class="emp-chip">
+					<span>{{ emp.employee_name }}</span>
+					<span>&bull;</span>
+					<span>{{ emp.name }}</span>
+					<span>&bull;</span>
+					<span>{{ emp.company }}</span>
+				</div>
+			</div>
+			<div>
+				{% if selected_policy.acknowledged %}
+					<span class="status-pill signed">&#10004; Acknowledged on {{ frappe.format(selected_policy.ack_date, {"fieldtype": "Date"}) }}</span>
+				{% else %}
+					<span class="status-pill pending">&#9203; Pending Acknowledgement</span>
+				{% endif %}
+			</div>
+		</div>
+
+		<div class="pdf-frame-card">
+			<iframe src="{{ selected_policy.policy_pdf }}#toolbar=0&navpanes=0"></iframe>
+		</div>
+
+		{% if not selected_policy.acknowledged %}
+		<div class="ack-card">
+			<label class="ack-check-label" for="policy-read-confirm">
+				<input type="checkbox" id="policy-read-confirm">
+				<span>I have read and understood <b>{{ selected_policy.policy_name }}</b></span>
+			</label>
+			<button class="ack-btn" id="btn-acknowledge-policy" data-policy="{{ selected_policy.name }}">
+				Acknowledge &amp; Submit
+			</button>
+		</div>
+		<script>
+			frappe.ready(function () {
+				$("#btn-acknowledge-policy").on("click", function () {
+					if (!$("#policy-read-confirm").is(":checked")) {
+						frappe.msgprint("Please check the confirmation box first.");
+						return;
+					}
+					const btn = $(this).prop("disabled", true).text("Submitting...");
+					frappe.call({
+						method: "hrms_custom.hrms_custom.doctype.hr_policy.hr_policy.acknowledge_policy",
+						args: {
+							policy: btn.data("policy"),
+							read_confirmed: 1
+						},
+						callback: function (r) {
+							if (!r.exc) {
+								frappe.show_alert({ message: "Policy acknowledged!", indicator: "green" });
+								setTimeout(() => window.location.reload(), 600);
+							} else {
+								btn.prop("disabled", false).text("Acknowledge & Submit");
+							}
+						}
+					});
+				});
+			});
+		</script>
+		{% endif %}
+
+	{% else %}
+		<div class="policy-header-card">
+			<h1 class="policy-title">HR Policy Repository</h1>
+			<div class="emp-chip">
+				<span>{{ emp.employee_name }}</span>
+				<span>&bull;</span>
+				<span>{{ emp.name }}</span>
+				<span>&bull;</span>
+				<span>{{ emp.company }}</span>
+			</div>
+		</div>
+
+		{% if policies %}
+			<div class="policy-grid">
+				{% for p in policies %}
+				<a href="/policies/{{ p.slug or p.name }}" class="policy-card">
+					<div>
+						<div class="policy-card-title">{{ p.policy_name }}</div>
+						<div class="policy-card-slug">/policies/{{ p.slug or p.name }}</div>
+					</div>
+					<div class="policy-card-footer">
+						{% if p.acknowledged %}
+							<span class="status-pill signed" style="padding: 4px 10px; font-size: 12px;">&#10004; Acknowledged</span>
+						{% else %}
+							<span class="status-pill pending" style="padding: 4px 10px; font-size: 12px;">Pending</span>
+						{% endif %}
+						<span class="policy-open-cta">View &amp; Acknowledge &rarr;</span>
+					</div>
+				</a>
+				{% endfor %}
+			</div>
+		{% else %}
+			<div class="alert alert-info" style="border-radius: 10px;">No active HR policies found for your company.</div>
+		{% endif %}
+	{% endif %}
+</div>
+{% endblock %}
