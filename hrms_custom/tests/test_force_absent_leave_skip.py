@@ -210,3 +210,15 @@ class TestForceAbsentLeaveSkip(IntegrationTestCase):
         self.assertNotIn("Late In", FULL_DAY_REASONS)
         self.assertNotIn("Early Out", FULL_DAY_REASONS)
         self.assertNotIn("Week Off Credit", FULL_DAY_REASONS)
+
+    def test_force_absent_updates_modified_timestamp(self):
+        att_date = add_to_date(nowdate(), days=-2)
+        att = self._create_attendance_with_autoclosed_out(att_date, leave_application=None)
+        # FORCED: backdate modified to 2026-01-01 to verify execute() updates modified.
+        frappe.db.sql("UPDATE `tabAttendance` SET modified = '2026-01-01 00:00:00' WHERE name = %s", (att.name,))
+
+        force_absent_missing_checkout.execute()
+        att.reload()
+
+        self.assertEqual(att.status, "Absent")
+        self.assertGreater(str(att.modified), "2026-01-01 00:00:00")
