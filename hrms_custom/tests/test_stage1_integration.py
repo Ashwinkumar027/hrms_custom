@@ -8,7 +8,7 @@ HOLIDAY_LIST_NAME = "_Test Stage1 Int Holiday List"
 SHIFT_TYPE_NAME = "_Test Stage1 Int Shift"
 LEAVE_TYPE_NAME = "_Test Stage1 Int LWP"
 
-# Mid-cycle dates in 26 Nov 2026 - 25 Dec 2026 (strictly < 2026-12-02, away from 26th/27th boundary)
+# Fixed past test dates (< 2026-12-02); these tests run as Administrator and do not depend on the payroll cycle.
 DATE_C2 = "2026-11-24"
 DATE_C1 = "2026-11-26"
 DATE_I4 = "2026-11-27"
