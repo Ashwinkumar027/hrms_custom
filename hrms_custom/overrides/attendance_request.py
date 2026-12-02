@@ -395,12 +395,14 @@ class CustomAttendanceRequest(AttendanceRequest):
 
                     if attendance_meta.has_field("custom_attendance_request"):
                         update["custom_attendance_request"] = self.name
+                    if attendance_meta.has_field("attendance_request"):
+                        update["attendance_request"] = self.name
 
                     frappe.db.set_value(
                         "Attendance",
                         existing.name,
                         update,
-                        update_modified=False,
+                        update_modified=True,
                     )
 
                     frappe.msgprint(
@@ -476,12 +478,14 @@ class CustomAttendanceRequest(AttendanceRequest):
 
                 if attendance_meta.has_field("custom_attendance_request"):
                     update["custom_attendance_request"] = None
+                if attendance_meta.has_field("attendance_request"):
+                    update["attendance_request"] = None
 
                 frappe.db.set_value(
                     "Attendance",
                     existing.name,
                     update,
-                    update_modified=False,
+                    update_modified=True,
                 )
             else:
                 # No tagged record found; super() may have created one.
@@ -541,7 +545,7 @@ class CustomAttendanceRequest(AttendanceRequest):
         elif "early" in reason_str:
             update["early_exit"] = 1
 
-        frappe.db.set_value("Attendance", attendance, update, update_modified=False)
+        frappe.db.set_value("Attendance", attendance, update, update_modified=True)
 
         frappe.msgprint(
             _(
@@ -597,7 +601,7 @@ class CustomAttendanceRequest(AttendanceRequest):
                 "Attendance",
                 attendance_name,
                 {"status": "Present", "leave_type": None},
-                update_modified=False,
+                update_modified=True,
             )
             frappe.msgprint(
                 _("Attendance for {0} reversed to Present.").format(self.from_date),
@@ -650,7 +654,7 @@ class CustomAttendanceRequest(AttendanceRequest):
             "Attendance",
             attendance,
             update,
-            update_modified=False,
+            update_modified=True,
         )
 
 

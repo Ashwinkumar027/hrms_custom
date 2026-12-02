@@ -1097,3 +1097,50 @@ class TestAttendanceRequestLimit(IntegrationTestCase):
                         d.cancel()
                     frappe.delete_doc(dt, doc.name, force=True, ignore_permissions=True)
 
+
+    def test_25_regularization_sets_attendance_request_and_updates_modified(self):
+        """25. Regularizing an existing Half Day row sets attendance_request and updates modified."""
+        att = None
+        ar = None
+        try:
+            att = frappe.new_doc("Attendance")
+            att.employee = self.test_emp
+            att.company = TEST_COMPANY
+            att.attendance_date = CYCLE_DATE_1
+            att.status = "Half Day"
+            att.half_day_status = "Absent"
+            att.shift = SHIFT_TYPE_NAME
+            att.insert(ignore_permissions=True)
+            att.submit()
+
+            # FORCED: backdate modified to 2026-01-01 to verify on_submit updates modified.
+            frappe.db.sql("UPDATE `tabAttendance` SET modified = '2026-01-01 00:00:00' WHERE name = %s", (att.name,))
+
+            ar = frappe.get_doc({
+                "doctype": "Attendance Request",
+                "employee": self.test_emp,
+                "company": TEST_COMPANY,
+                "from_date": CYCLE_DATE_1,
+                "to_date": CYCLE_DATE_1,
+                "reason": "Regularization",
+                "explanation": "Test link and modified update",
+            })
+            ar.flags.ignore_permissions = True
+            ar.flags.ignore_validate = True
+            ar.insert()
+            ar.submit()
+
+            att.reload()
+            self.assertEqual(att.status, "Present")
+            self.assertEqual(att.custom_attendance_request, ar.name)
+            self.assertEqual(att.attendance_request, ar.name)
+            self.assertGreater(str(att.modified), "2026-01-01 00:00:00")
+        finally:
+            frappe.set_user("Administrator")
+            for dt, doc in (("Attendance Request", ar), ("Attendance", att)):
+                if doc and frappe.db.exists(dt, doc.name):
+                    d = frappe.get_doc(dt, doc.name)
+                    if d.docstatus == 1:
+                        d.cancel()
+                    frappe.delete_doc(dt, doc.name, force=True, ignore_permissions=True)
+

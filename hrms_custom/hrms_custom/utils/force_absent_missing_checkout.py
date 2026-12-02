@@ -111,7 +111,7 @@ def _force_absent(att, max_retries=3):
                     "custom_absent_due_to_missing_checkout": 1,
                     "custom_absent_reason": ABSENT_REASON,
                 },
-                update_modified=False,
+                update_modified=True,
             )
             return True
         except Exception as exc:
