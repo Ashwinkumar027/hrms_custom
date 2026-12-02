@@ -25,6 +25,13 @@ class TestLateLopEngine(IntegrationTestCase):
     def setUpClass(cls):
         super().setUpClass()
         frappe.set_user("Administrator")
+        cls._before_eq = set(frappe.get_all("Email Queue", pluck="name"))
+        cls._before_pwa = set(frappe.get_all("PWA Notification", pluck="name"))
+        cls._before_wapr = set(frappe.get_all("Workflow Action Permitted Role", pluck="name"))
+        cls._before_deleted_comments = set(
+            frappe.get_all("Comment", filters={"comment_type": "Deleted"}, pluck="name")
+        )
+        cls._before_deleted_docs = set(frappe.get_all("Deleted Document", pluck="name"))
 
         if not frappe.db.exists("Company", TEST_COMPANY):
             frappe.get_doc({
@@ -220,6 +227,28 @@ class TestLateLopEngine(IntegrationTestCase):
             created_names.setdefault("Company", []).append(TEST_COMPANY)
             frappe.delete_doc("Company", TEST_COMPANY, force=1)
         cls._cleanup_audit_logs(created_names)
+        after_eq = set(frappe.get_all("Email Queue", pluck="name"))
+        for eq_name in sorted(after_eq - getattr(cls, "_before_eq", after_eq)):
+            if frappe.db.exists("Email Queue", eq_name):
+                frappe.delete_doc("Email Queue", eq_name, force=True, ignore_permissions=True)
+        after_pwa = set(frappe.get_all("PWA Notification", pluck="name"))
+        for pwa_name in sorted(after_pwa - getattr(cls, "_before_pwa", after_pwa)):
+            if frappe.db.exists("PWA Notification", pwa_name):
+                frappe.delete_doc("PWA Notification", pwa_name, force=True, ignore_permissions=True)
+        after_deleted_comments = set(
+            frappe.get_all("Comment", filters={"comment_type": "Deleted"}, pluck="name")
+        )
+        for c_name in sorted(after_deleted_comments - getattr(cls, "_before_deleted_comments", after_deleted_comments)):
+            if frappe.db.exists("Comment", c_name):
+                frappe.delete_doc("Comment", c_name, force=True, ignore_permissions=True)
+        after_deleted_docs = set(frappe.get_all("Deleted Document", pluck="name"))
+        for dd_name in sorted(after_deleted_docs - getattr(cls, "_before_deleted_docs", after_deleted_docs)):
+            if frappe.db.exists("Deleted Document", dd_name):
+                frappe.delete_doc("Deleted Document", dd_name, force=True, ignore_permissions=True)
+        after_wapr = set(frappe.get_all("Workflow Action Permitted Role", pluck="name"))
+        orphaned_wapr = sorted(after_wapr - getattr(cls, "_before_wapr", after_wapr))
+        if orphaned_wapr:
+            frappe.db.sql("DELETE FROM `tabWorkflow Action Permitted Role` WHERE name IN %s", (tuple(orphaned_wapr),))
         frappe.db.commit()
 
     @classmethod
@@ -870,6 +899,38 @@ class TestLateLopEngine(IntegrationTestCase):
         self.assertEqual(emp_row["new_lop_half_days"], 0.5)
         self.assertEqual(emp_row["delta_lop_half_days"], 0.5)
 
+    def test_E1_evaluate_cycle_updates_modified_timestamp(self):
+        att = self._make_attendance("2026-11-02", in_time_hms="09:40:00")
+        # FORCED: backdate modified to verify evaluate_cycle(apply=True) writes update_modified=True.
+        frappe.db.set_value("Attendance", att.name, "modified", "2026-01-01 00:00:00", update_modified=False)
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        att.reload()
+        self.assertGreater(
+            str(att.modified),
+            "2026-01-01 00:00:00",
+            f"Expected modified > 2026-01-01 00:00:00, got {att.modified}",
+        )
+
+    def test_E2_STRUCTURAL_for_update_query_has_deterministic_order_by(self):
+        """STRUCTURAL (weak): inspects SQL text passed to frappe.db.sql for FOR UPDATE ordering."""
+        from unittest.mock import patch
+
+        self._make_attendance("2026-11-02", in_time_hms="09:40:00")
+        captured_sql = []
+        orig_sql = frappe.db.sql
+
+        def spy_sql(query, values=None, *args, **kwargs):
+            if isinstance(query, str) and "for update" in query.lower():
+                captured_sql.append(query)
+            return orig_sql(query, values, *args, **kwargs)
+
+        with patch.object(frappe.db, "sql", side_effect=spy_sql):
+            evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+
+        self.assertTrue(captured_sql, "Expected a FOR UPDATE query in evaluate_cycle(apply=True)")
+        normalized = " ".join(captured_sql[0].lower().split())
+        self.assertIn("order by attendance_date asc, name asc", normalized)
+
         att_grace.reload()
         att_lop.reload()
         self.assertEqual(att_grace.status, "Present")
@@ -896,3 +957,35 @@ class TestLateLopEngine(IntegrationTestCase):
         self.assertEqual(emp_row["old_lop_half_days"], 0.0)
         self.assertEqual(emp_row["new_lop_half_days"], 0.5)
         self.assertEqual(emp_row["delta_lop_half_days"], 0.5)
+
+    def test_E1_evaluate_cycle_updates_modified_timestamp(self):
+        att = self._make_attendance("2026-11-02", in_time_hms="09:40:00")
+        # FORCED: backdate modified to verify evaluate_cycle(apply=True) writes update_modified=True.
+        frappe.db.set_value("Attendance", att.name, "modified", "2026-01-01 00:00:00", update_modified=False)
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        att.reload()
+        self.assertGreater(
+            str(att.modified),
+            "2026-01-01 00:00:00",
+            f"Expected modified > 2026-01-01 00:00:00, got {att.modified}",
+        )
+
+    def test_E2_STRUCTURAL_for_update_query_has_deterministic_order_by(self):
+        """STRUCTURAL (weak): inspects SQL text passed to frappe.db.sql for FOR UPDATE ordering."""
+        from unittest.mock import patch
+
+        self._make_attendance("2026-11-02", in_time_hms="09:40:00")
+        captured_sql = []
+        orig_sql = frappe.db.sql
+
+        def spy_sql(query, values=None, *args, **kwargs):
+            if isinstance(query, str) and "for update" in query.lower():
+                captured_sql.append(query)
+            return orig_sql(query, values, *args, **kwargs)
+
+        with patch.object(frappe.db, "sql", side_effect=spy_sql):
+            evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+
+        self.assertTrue(captured_sql, "Expected a FOR UPDATE query in evaluate_cycle(apply=True)")
+        normalized = " ".join(captured_sql[0].lower().split())
+        self.assertIn("order by attendance_date asc, name asc", normalized)

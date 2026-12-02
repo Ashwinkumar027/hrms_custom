@@ -93,11 +93,24 @@ class CustomShiftType(ShiftType):
 
         cycle_start, cycle_end = get_current_cycle_dates()
         employees = sorted({log.get("employee") for log in logs if log.get("employee")})
-        for emp in employees:
+        for idx, emp in enumerate(employees):
+            sp = f"late_lop_emp_{idx}"
+            frappe.db.savepoint(sp)
             try:
                 evaluate_cycle(emp, cycle_start, cycle_end, apply=True)
-            except Exception:
+                frappe.db.commit()
+            except Exception as exc:
+                is_deadlock = isinstance(exc, frappe.QueryDeadlockError) or (
+                    bool(getattr(exc, "args", None)) and exc.args[0] == 1213
+                )
+                if is_deadlock:
+                    frappe.db.rollback()
+                else:
+                    frappe.db.rollback(save_point=sp)
                 frappe.log_error(
                     title=f"[LateLOPEngine] Auto attendance evaluation failed for {emp}",
                     message=frappe.get_traceback(),
                 )
+                # InnoDB can keep row locks taken after a savepoint even after ROLLBACK TO SAVEPOINT;
+                # committing here releases any remaining locks and persists the Error Log row.
+                frappe.db.commit()

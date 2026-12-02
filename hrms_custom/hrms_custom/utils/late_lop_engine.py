@@ -16,7 +16,7 @@ def evaluate_cycle(employee, cycle_start, cycle_end, apply=False):
     """Evaluate late LOP for one employee over a payroll cycle [cycle_start, cycle_end].
 
     Returns a list of per-row decision dicts. Writes only when apply=True via
-    frappe.db.set_value(..., update_modified=False); never commits.
+    frappe.db.set_value(..., update_modified=True); caller commits.
     """
     start_date = getdate(cycle_start)
     end_date = getdate(cycle_end)
@@ -27,6 +27,7 @@ def evaluate_cycle(employee, cycle_start, cycle_end, apply=False):
         frappe.db.sql(
             """SELECT name FROM `tabAttendance`
                WHERE employee = %s AND docstatus = 1 AND attendance_date BETWEEN %s AND %s
+               ORDER BY attendance_date asc, name asc
                FOR UPDATE""",
             (employee, start_date, end_date),
         )
@@ -204,7 +205,7 @@ def evaluate_cycle(employee, cycle_start, cycle_end, apply=False):
                     "custom_late_lop_applied": new_lop,
                     "custom_late_grace_used": new_grace,
                 },
-                update_modified=False,
+                update_modified=True,
             )
 
         results.append(
