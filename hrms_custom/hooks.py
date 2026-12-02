@@ -20,6 +20,7 @@ doctype_list_js = {
 doctype_js = {
     "Employee": "public/js/employee.js",
     "Leave Application": "public/js/leave_application.js",
+    "Attendance Request": "public/js/attendance_request.js",
 }
 
 fixtures = [

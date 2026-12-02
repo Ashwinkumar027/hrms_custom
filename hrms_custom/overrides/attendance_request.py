@@ -121,6 +121,7 @@ class CustomAttendanceRequest(AttendanceRequest):
                 self._smart_create_or_regularize_attendance()
 
     def before_cancel(self):
+        self.ignore_linked_doctypes = ("Attendance",)
         if self.docstatus == 1:
             employee_user = frappe.db.get_value("Employee", self.employee, "user_id")
             if employee_user == frappe.session.user and frappe.session.user != "Administrator":
@@ -395,12 +396,14 @@ class CustomAttendanceRequest(AttendanceRequest):
 
                     if attendance_meta.has_field("custom_attendance_request"):
                         update["custom_attendance_request"] = self.name
+                    if attendance_meta.has_field("attendance_request"):
+                        update["attendance_request"] = self.name
 
                     frappe.db.set_value(
                         "Attendance",
                         existing.name,
                         update,
-                        update_modified=False,
+                        update_modified=True,
                     )
 
                     frappe.msgprint(
@@ -436,17 +439,24 @@ class CustomAttendanceRequest(AttendanceRequest):
     def _smart_cancel_attendance(self):
         """
         Reverse of _smart_create_or_regularize_attendance:
-          - Records we changed from Absent → Present are reverted to Absent.
-          - Records created fresh by super().on_submit() are cancelled via
-            super().on_cancel().
+          - Linked rows with a leave_application or a status no longer matching
+            what this request set: keep status unchanged and clear
+            custom_attendance_request.
+          - Linked rows still matching what this request set (and no
+            leave_application): revert to Half Day if half_day_status == 'Absent'
+            and custom_absent_due_to_missing_checkout is not set, else Absent;
+            clear custom_attendance_request.
+          - Dates with no linked row: cancel via super().on_cancel().
         """
-        # TODO: This reverts to "Absent" even for rows that were "Half Day"
-        # before regularization. If the record pre-existed as Half Day,
-        # cancelling should ideally revert to Half Day instead of Absent.
         current = getdate(self.from_date)
         end = getdate(self.to_date)
         attendance_meta = frappe.get_meta("Attendance")
         has_super_created = False
+        expected_status = "Work From Home" if self.reason == "Work From Home" else "Present"
+
+        fields = ["name", "status", "leave_application", "half_day_status"]
+        if attendance_meta.has_field("custom_absent_due_to_missing_checkout"):
+            fields.append("custom_absent_due_to_missing_checkout")
 
         while current <= end:
             filters = {
@@ -461,28 +471,33 @@ class CustomAttendanceRequest(AttendanceRequest):
             existing = frappe.db.get_value(
                 "Attendance",
                 filters,
-                ["name", "status"],
+                fields,
                 as_dict=True,
             )
 
             if existing:
-                # Determine whether this record pre-existed (was Absent before
-                # we regularized it) or was newly created by super().
-                # We detect pre-existing records by checking whether an
-                # Employee Checkin log is absent — a simpler heuristic is to
-                # revert to Absent and let Auto Attendance correct it on its
-                # next run.  Either way, reverting to Absent is safe.
-                update = {"status": "Absent"}
+                update = {}
+                if not existing.leave_application and existing.status == expected_status:
+                    if (
+                        existing.half_day_status == "Absent"
+                        and not existing.get("custom_absent_due_to_missing_checkout")
+                    ):
+                        update["status"] = "Half Day"
+                    else:
+                        update["status"] = "Absent"
 
                 if attendance_meta.has_field("custom_attendance_request"):
                     update["custom_attendance_request"] = None
+                if attendance_meta.has_field("attendance_request"):
+                    update["attendance_request"] = None
 
-                frappe.db.set_value(
-                    "Attendance",
-                    existing.name,
-                    update,
-                    update_modified=False,
-                )
+                if update:
+                    frappe.db.set_value(
+                        "Attendance",
+                        existing.name,
+                        update,
+                        update_modified=True,
+                    )
             else:
                 # No tagged record found; super() may have created one.
                 has_super_created = True
@@ -541,7 +556,7 @@ class CustomAttendanceRequest(AttendanceRequest):
         elif "early" in reason_str:
             update["early_exit"] = 1
 
-        frappe.db.set_value("Attendance", attendance, update, update_modified=False)
+        frappe.db.set_value("Attendance", attendance, update, update_modified=True)
 
         frappe.msgprint(
             _(
@@ -563,10 +578,12 @@ class CustomAttendanceRequest(AttendanceRequest):
         att = frappe.db.get_value(
             "Attendance",
             attendance_name,
-            ["status", "in_time", "out_time", "custom_absent_due_to_missing_checkout"],
+            ["status", "in_time", "out_time", "custom_absent_due_to_missing_checkout", "leave_application"],
             as_dict=True,
         )
         if not att or att.status != "Half Day":
+            return
+        if att.get("leave_application"):
             return
         if att.get("custom_absent_due_to_missing_checkout"):
             return
@@ -595,7 +612,7 @@ class CustomAttendanceRequest(AttendanceRequest):
                 "Attendance",
                 attendance_name,
                 {"status": "Present", "leave_type": None},
-                update_modified=False,
+                update_modified=True,
             )
             frappe.msgprint(
                 _("Attendance for {0} reversed to Present.").format(self.from_date),
@@ -648,7 +665,7 @@ class CustomAttendanceRequest(AttendanceRequest):
             "Attendance",
             attendance,
             update,
-            update_modified=False,
+            update_modified=True,
         )
 
 

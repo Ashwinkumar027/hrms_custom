@@ -210,3 +210,59 @@ class TestForceAbsentLeaveSkip(IntegrationTestCase):
         self.assertNotIn("Late In", FULL_DAY_REASONS)
         self.assertNotIn("Early Out", FULL_DAY_REASONS)
         self.assertNotIn("Week Off Credit", FULL_DAY_REASONS)
+
+    def test_candidates_processed_in_deterministic_ascending_order(self):
+        # Insert later date first, earlier date second; default modified desc would process earlier first,
+        # so insert earlier date first and later date second -> default modified desc processes later first!
+        att_earlier = self._create_attendance_with_autoclosed_out(add_to_date(nowdate(), days=-4))
+        att_later = self._create_attendance_with_autoclosed_out(add_to_date(nowdate(), days=-2))
+
+        seen_order = []
+        orig_force = force_absent_missing_checkout._force_absent
+
+        def spy_force(att):
+            seen_order.append(att.name)
+            return orig_force(att)
+
+        from unittest.mock import patch
+        with patch.object(force_absent_missing_checkout, "_force_absent", side_effect=spy_force):
+            force_absent_missing_checkout.execute()
+
+        self.assertIn(att_earlier.name, seen_order)
+        self.assertIn(att_later.name, seen_order)
+        self.assertLess(seen_order.index(att_earlier.name), seen_order.index(att_later.name))
+
+    def test_deadlock_on_for_update_is_retried_and_succeeds(self):
+        # FORCED: simulates MySQL 1213 deadlock on first FOR UPDATE call via mock.
+        import MySQLdb
+        from unittest.mock import patch
+
+        att = self._create_attendance_with_autoclosed_out(add_to_date(nowdate(), days=-2))
+        frappe.db.commit()
+        orig_sql = frappe.db.sql
+        calls = {"count": 0}
+
+        def flaky_sql(query, *args, **kwargs):
+            if "FOR UPDATE" in str(query) and calls["count"] == 0:
+                calls["count"] += 1
+                raise MySQLdb.OperationalError(1213, "Deadlock found when trying to get lock; try restarting transaction")
+            return orig_sql(query, *args, **kwargs)
+
+        with patch.object(frappe.db, "sql", side_effect=flaky_sql):
+            force_absent_missing_checkout.execute()
+
+        att.reload()
+        self.assertEqual(calls["count"], 1)
+        self.assertEqual(att.custom_absent_due_to_missing_checkout, 1)
+
+    def test_force_absent_updates_modified_timestamp(self):
+        att_date = add_to_date(nowdate(), days=-2)
+        att = self._create_attendance_with_autoclosed_out(att_date, leave_application=None)
+        # FORCED: backdate modified to 2026-01-01 to verify execute() updates modified.
+        frappe.db.sql("UPDATE `tabAttendance` SET modified = '2026-01-01 00:00:00' WHERE name = %s", (att.name,))
+
+        force_absent_missing_checkout.execute()
+        att.reload()
+
+        self.assertEqual(att.status, "Absent")
+        self.assertGreater(str(att.modified), "2026-01-01 00:00:00")

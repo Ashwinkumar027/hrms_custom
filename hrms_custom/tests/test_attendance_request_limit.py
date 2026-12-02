@@ -1030,3 +1030,117 @@ class TestAttendanceRequestLimit(IntegrationTestCase):
         self.assertEqual(doc.workflow_state, "Pending Approval")
         self.assertEqual(doc.docstatus, 0)
 
+    def test_25_permission_does_not_reverse_half_day_with_leave_application(self):
+        """25. _maybe_reverse_half_day must never flip a Half Day Attendance linked to a Leave Application."""
+        orig_thresh = frappe.db.get_value("Shift Type", SHIFT_TYPE_NAME, "working_hours_threshold_for_half_day")
+        frappe.db.set_value("Shift Type", SHIFT_TYPE_NAME, "working_hours_threshold_for_half_day", 8.0, update_modified=False)
+
+        la = None
+        att = None
+        ar = None
+        try:
+            la = frappe.new_doc("Leave Application")
+            la.employee = self.test_emp
+            la.company = TEST_COMPANY
+            la.leave_type = "Loss of Pay"
+            la.leave_approver = APPROVER_USER
+            la.from_date = CYCLE_DATE_1
+            la.to_date = CYCLE_DATE_1
+            la.half_day = 1
+            la.half_day_date = CYCLE_DATE_1
+            la.flags.ignore_permissions = True
+            la.flags.ignore_validate = True
+            la.insert()
+            frappe.db.set_value("Leave Application", la.name, {"docstatus": 1, "status": "Approved"}, update_modified=False)
+
+            att = frappe.new_doc("Attendance")
+            att.employee = self.test_emp
+            att.company = TEST_COMPANY
+            att.attendance_date = CYCLE_DATE_1
+            att.status = "Half Day"
+            att.half_day_status = "Present"
+            att.leave_type = "Loss of Pay"
+            att.leave_application = la.name
+            att.shift = SHIFT_TYPE_NAME
+            att.in_time = frappe.utils.get_datetime(f"{CYCLE_DATE_1} 09:00:00")
+            att.out_time = frappe.utils.get_datetime(f"{CYCLE_DATE_1} 16:00:00")
+            att.working_hours = 7.0
+            att.insert(ignore_permissions=True)
+            att.submit()
+
+            # FORCED: ignore_validate=True to set custom_permission_hours=2.0 directly for _maybe_reverse_half_day.
+            ar = frappe.get_doc({
+                "doctype": "Attendance Request",
+                "employee": self.test_emp,
+                "company": TEST_COMPANY,
+                "from_date": CYCLE_DATE_1,
+                "to_date": CYCLE_DATE_1,
+                "reason": "Late In",
+                "custom_permission_hours": 2.0,
+                "explanation": "Test permission on half-day leave",
+            })
+            ar.flags.ignore_permissions = True
+            ar.flags.ignore_validate = True
+            ar.insert()
+            ar.submit()
+
+            att.reload()
+            self.assertEqual(att.status, "Half Day")
+            self.assertEqual(att.leave_type, "Loss of Pay")
+        finally:
+            frappe.set_user("Administrator")
+            frappe.db.set_value("Shift Type", SHIFT_TYPE_NAME, "working_hours_threshold_for_half_day", orig_thresh or 0, update_modified=False)
+            for dt, doc in (("Attendance Request", ar), ("Attendance", att), ("Leave Application", la)):
+                if doc and frappe.db.exists(dt, doc.name):
+                    d = frappe.get_doc(dt, doc.name)
+                    if d.docstatus == 1:
+                        d.cancel()
+                    frappe.delete_doc(dt, doc.name, force=True, ignore_permissions=True)
+
+
+    def test_25_regularization_sets_attendance_request_and_updates_modified(self):
+        """25. Regularizing an existing Half Day row sets attendance_request and updates modified."""
+        att = None
+        ar = None
+        try:
+            att = frappe.new_doc("Attendance")
+            att.employee = self.test_emp
+            att.company = TEST_COMPANY
+            att.attendance_date = CYCLE_DATE_1
+            att.status = "Half Day"
+            att.half_day_status = "Absent"
+            att.shift = SHIFT_TYPE_NAME
+            att.insert(ignore_permissions=True)
+            att.submit()
+
+            # FORCED: backdate modified to 2026-01-01 to verify on_submit updates modified.
+            frappe.db.sql("UPDATE `tabAttendance` SET modified = '2026-01-01 00:00:00' WHERE name = %s", (att.name,))
+
+            ar = frappe.get_doc({
+                "doctype": "Attendance Request",
+                "employee": self.test_emp,
+                "company": TEST_COMPANY,
+                "from_date": CYCLE_DATE_1,
+                "to_date": CYCLE_DATE_1,
+                "reason": "Regularization",
+                "explanation": "Test link and modified update",
+            })
+            ar.flags.ignore_permissions = True
+            ar.flags.ignore_validate = True
+            ar.insert()
+            ar.submit()
+
+            att.reload()
+            self.assertEqual(att.status, "Present")
+            self.assertEqual(att.custom_attendance_request, ar.name)
+            self.assertEqual(att.attendance_request, ar.name)
+            self.assertGreater(str(att.modified), "2026-01-01 00:00:00")
+        finally:
+            frappe.set_user("Administrator")
+            for dt, doc in (("Attendance Request", ar), ("Attendance", att)):
+                if doc and frappe.db.exists(dt, doc.name):
+                    d = frappe.get_doc(dt, doc.name)
+                    if d.docstatus == 1:
+                        d.cancel()
+                    frappe.delete_doc(dt, doc.name, force=True, ignore_permissions=True)
+

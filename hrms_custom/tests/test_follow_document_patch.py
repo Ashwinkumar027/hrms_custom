@@ -118,11 +118,17 @@ class IntegrationTestFollowDocumentPatch(IntegrationTestCase):
 		self._enable_follow_flags()
 		frappe.set_user(TEST_USER)
 
+		from erpnext.setup.doctype.employee.employee import is_holiday
+
+		open_date = frappe.utils.today()
+		while is_holiday(TEST_EMPLOYEE, open_date):
+			open_date = frappe.utils.add_days(open_date, 1)
+
 		leave_application = frappe.new_doc("Leave Application")
 		leave_application.employee = TEST_EMPLOYEE
 		leave_application.leave_type = "Leave Without Pay"
-		leave_application.from_date = "2026-11-10"
-		leave_application.to_date = "2026-11-10"
+		leave_application.from_date = open_date
+		leave_application.to_date = open_date
 		leave_application.half_day = 0
 		leave_application.insert(ignore_permissions=True)
 		self.assertTrue(leave_application.name)
