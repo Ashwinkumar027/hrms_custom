@@ -9,6 +9,8 @@ SHIFT_TYPE_NAME = "_Test Stage1 Int Shift"
 LEAVE_TYPE_NAME = "_Test Stage1 Int LWP"
 
 # Mid-cycle dates in 26 Nov 2026 - 25 Dec 2026 (strictly < 2026-12-02, away from 26th/27th boundary)
+DATE_C2 = "2026-11-24"
+DATE_C1 = "2026-11-26"
 DATE_I4 = "2026-11-27"
 DATE_I1 = "2026-11-28"
 DATE_I2_A = "2026-11-29"
@@ -571,3 +573,122 @@ class TestStage1Integration(IntegrationTestCase):
             self.assertEqual(att.early_exit, 0)
             self.assertEqual(att.custom_late_lop_applied, 0)
             self.assertEqual(att.custom_late_grace_used, 0)
+
+    def test_C1_missing_checkout_half_day_lop_regularize_then_cancel_restores_stage2_state(self):
+        """C1: Real force_absent missing-checkout Half Day+LOP -> Regularization -> cancel restores Stage 2 state."""
+        import hrms_custom.hrms_custom.utils.force_absent_missing_checkout as famc
+
+        fields_to_dump = [
+            "status",
+            "half_day_status",
+            "leave_type",
+            "custom_absent_due_to_missing_checkout",
+            "custom_absent_reason",
+            "late_entry",
+            "early_exit",
+            "custom_late_lop_applied",
+            "custom_late_grace_used",
+            "custom_attendance_request",
+            "attendance_request",
+            "docstatus",
+        ]
+
+        att = frappe.get_doc({
+            "doctype": "Attendance",
+            "employee": self.emp,
+            "company": TEST_COMPANY,
+            "attendance_date": DATE_C1,
+            "status": "Present",
+            "shift": SHIFT_TYPE_NAME,
+        }).insert(ignore_permissions=True)
+        att.submit()
+        self._track("Attendance", att.name)
+
+        chk = frappe.get_doc({
+            "doctype": "Employee Checkin",
+            "employee": self.emp,
+            "log_type": "OUT",
+            "time": f"{DATE_C1} 23:59:00",
+            "custom_auto_closed": 1,
+            "skip_auto_attendance": 1,
+        }).insert(ignore_permissions=True)
+        frappe.db.set_value("Employee Checkin", chk.name, "attendance", att.name, update_modified=False)
+        self._track("Employee Checkin", chk.name)
+        frappe.db.commit()
+
+        famc.execute()
+        att.reload()
+        snap = {f: att.get(f) for f in fields_to_dump}
+        print("C1_MOMENT_1_AFTER_FORCE_ABSENT:", snap)
+
+        req = frappe.get_doc({
+            "doctype": "Attendance Request",
+            "employee": self.emp,
+            "company": TEST_COMPANY,
+            "from_date": DATE_C1,
+            "to_date": DATE_C1,
+            "reason": "Regularization",
+            "explanation": "C1 missing checkout regularize then cancel",
+        }).insert(ignore_permissions=True)
+        req.submit()
+        self._track("Attendance Request", req.name)
+
+        att.reload()
+        after_submit = {f: att.get(f) for f in fields_to_dump}
+        print("C1_MOMENT_2_AFTER_REGULARIZATION_SUBMIT:", after_submit)
+
+        req.reload()
+        req.cancel()
+
+        att.reload()
+        after_cancel = {f: att.get(f) for f in fields_to_dump}
+        print("C1_MOMENT_3_AFTER_CANCEL:", after_cancel)
+
+        self.assertEqual(att.status, snap["status"])
+        self.assertEqual(att.half_day_status, snap["half_day_status"])
+        self.assertEqual(att.leave_type, snap["leave_type"])
+        self.assertEqual(att.custom_absent_due_to_missing_checkout, snap["custom_absent_due_to_missing_checkout"])
+        self.assertEqual(att.custom_absent_reason, snap["custom_absent_reason"])
+        self.assertEqual(att.late_entry, snap["late_entry"])
+        self.assertEqual(att.early_exit, snap["early_exit"])
+        self.assertEqual(att.custom_late_lop_applied, snap["custom_late_lop_applied"])
+        self.assertEqual(att.custom_late_grace_used, snap["custom_late_grace_used"])
+        self.assertFalse(att.custom_attendance_request)
+        self.assertFalse(att.attendance_request)
+
+    def test_C2_non_flagged_hours_half_day_restore_unchanged(self):
+        """C2: Non-flagged hours-based Half Day restore behavior remains Half Day without LOP."""
+        att = frappe.get_doc({
+            "doctype": "Attendance",
+            "employee": self.emp,
+            "company": TEST_COMPANY,
+            "attendance_date": DATE_C2,
+            "status": "Half Day",
+            "half_day_status": "Absent",
+            "shift": SHIFT_TYPE_NAME,
+        }).insert(ignore_permissions=True)
+        att.submit()
+        self._track("Attendance", att.name)
+
+        req = frappe.get_doc({
+            "doctype": "Attendance Request",
+            "employee": self.emp,
+            "company": TEST_COMPANY,
+            "from_date": DATE_C2,
+            "to_date": DATE_C2,
+            "reason": "Regularization",
+            "explanation": "C2 non-flagged half day",
+        }).insert(ignore_permissions=True)
+        req.submit()
+        self._track("Attendance Request", req.name)
+
+        req.reload()
+        req.cancel()
+
+        att.reload()
+        self.assertEqual(att.docstatus, 1)
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.half_day_status, "Absent")
+        self.assertIsNone(att.leave_type)
+        self.assertFalse(att.custom_attendance_request)
+        self.assertFalse(att.attendance_request)

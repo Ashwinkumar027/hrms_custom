@@ -478,10 +478,11 @@ class CustomAttendanceRequest(AttendanceRequest):
             if existing:
                 update = {}
                 if not existing.leave_application and existing.status == expected_status:
-                    if (
-                        existing.half_day_status == "Absent"
-                        and not existing.get("custom_absent_due_to_missing_checkout")
-                    ):
+                    if existing.get("custom_absent_due_to_missing_checkout"):
+                        update["status"] = "Half Day"
+                        update["half_day_status"] = "Absent"
+                        update["leave_type"] = "Loss of Pay"
+                    elif existing.half_day_status == "Absent":
                         update["status"] = "Half Day"
                     else:
                         update["status"] = "Absent"
