@@ -14,8 +14,6 @@ from hrms_custom.utils.email_utils import get_hr_sender
 
 
 class CustomAttendanceRequest(AttendanceRequest):
-    ignore_linked_doctypes = ("Attendance",)
-
     def validate(self):
         if getattr(self, "workflow_state", None) in ("Rejected", "Cancelled"):
             return
@@ -123,6 +121,7 @@ class CustomAttendanceRequest(AttendanceRequest):
                 self._smart_create_or_regularize_attendance()
 
     def before_cancel(self):
+        self.ignore_linked_doctypes = ("Attendance",)
         if self.docstatus == 1:
             employee_user = frappe.db.get_value("Employee", self.employee, "user_id")
             if employee_user == frappe.session.user and frappe.session.user != "Administrator":

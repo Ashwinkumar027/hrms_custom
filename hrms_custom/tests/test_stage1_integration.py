@@ -9,6 +9,7 @@ SHIFT_TYPE_NAME = "_Test Stage1 Int Shift"
 LEAVE_TYPE_NAME = "_Test Stage1 Int LWP"
 
 # Mid-cycle dates in 26 Nov 2026 - 25 Dec 2026 (strictly < 2026-12-02, away from 26th/27th boundary)
+DATE_I4 = "2026-11-27"
 DATE_I1 = "2026-11-28"
 DATE_I2_A = "2026-11-29"
 DATE_I2_B = "2026-11-30"
@@ -458,3 +459,50 @@ class TestStage1Integration(IntegrationTestCase):
 
         created_att = frappe.get_doc("Attendance", created_att_name)
         self.assertEqual(created_att.docstatus, 2)
+
+    def test_I4_ignore_linked_doctypes_instance_and_desk_cancel_check(self):
+        """I4: Approved Regularization with linked Attendance; before_cancel sets self.ignore_linked_doctypes."""
+        from frappe.desk.form.linked_with import get_submitted_linked_docs
+        from frappe.model.delete_doc import check_if_doc_is_linked
+
+        att = frappe.get_doc({
+            "doctype": "Attendance",
+            "employee": self.emp,
+            "company": TEST_COMPANY,
+            "attendance_date": DATE_I4,
+            "status": "Half Day",
+            "half_day_status": "Absent",
+            "shift": SHIFT_TYPE_NAME,
+        }).insert(ignore_permissions=True)
+        att.submit()
+        self._track("Attendance", att.name)
+
+        req = frappe.get_doc({
+            "doctype": "Attendance Request",
+            "employee": self.emp,
+            "company": TEST_COMPANY,
+            "from_date": DATE_I4,
+            "to_date": DATE_I4,
+            "reason": "Regularization",
+            "explanation": "I4 ignore_linked_doctypes check",
+        }).insert(ignore_permissions=True)
+        req.submit()
+        self._track("Attendance Request", req.name)
+
+        # Desk cancel path passes ignore_doctypes_on_cancel_all=["Attendance"]
+        linked = get_submitted_linked_docs("Attendance Request", req.name, ignore_doctypes_on_cancel_all=["Attendance"])
+        linked_doctypes = [d["doctype"] for d in linked.get("docs", [])]
+        self.assertNotIn("Attendance", linked_doctypes)
+
+        # Server-side delete_doc link check reads doc.get("ignore_linked_doctypes") (self.__dict__ only)
+        req.reload()
+        req.run_method("before_cancel")
+        self.assertIn("Attendance", req.get("ignore_linked_doctypes") or ())
+        check_if_doc_is_linked(req, method="Cancel")
+
+        # Real cancel must not raise LinkExistsError
+        req.reload()
+        req.cancel()
+        att.reload()
+        self.assertEqual(att.docstatus, 1)
+        self.assertEqual(att.status, "Half Day")
