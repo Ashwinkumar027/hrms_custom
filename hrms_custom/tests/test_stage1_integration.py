@@ -562,5 +562,12 @@ class TestStage1Integration(IntegrationTestCase):
         self.assertEqual(calls["middle_attempts"], 1)
         for att in atts:
             att.reload()
-            self.assertEqual(att.status, "Absent", f"Row {att.name} ({att.attendance_date}) lost Absent status!")
+            self.assertEqual(att.status, "Half Day", f"Row {att.name} ({att.attendance_date}) lost Half Day status!")
+            self.assertEqual(att.half_day_status, "Absent")
+            self.assertEqual(att.leave_type, "Loss of Pay")
             self.assertEqual(att.custom_absent_due_to_missing_checkout, 1)
+            self.assertEqual(att.custom_absent_reason, famc.ABSENT_REASON)
+            self.assertEqual(att.late_entry, 0)
+            self.assertEqual(att.early_exit, 0)
+            self.assertEqual(att.custom_late_lop_applied, 0)
+            self.assertEqual(att.custom_late_grace_used, 0)
