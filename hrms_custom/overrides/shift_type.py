@@ -111,6 +111,8 @@ class CustomShiftType(ShiftType):
                     title=f"[LateLOPEngine] Auto attendance evaluation failed for {emp}",
                     message=frappe.get_traceback(),
                 )
-                # InnoDB can keep row locks taken after a savepoint even after ROLLBACK TO SAVEPOINT;
-                # committing here releases any remaining locks and persists the Error Log row.
+                # frappe.log_error does not call commit, but tabError Log uses ENGINE=MyISAM
+                # (non-transactional), so the Error Log row is already persisted; this commit
+                # ends the transaction so any InnoDB row locks still held after ROLLBACK TO
+                # SAVEPOINT are released. The lock release is NOT proven.
                 frappe.db.commit()
