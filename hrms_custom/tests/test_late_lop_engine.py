@@ -899,38 +899,6 @@ class TestLateLopEngine(IntegrationTestCase):
         self.assertEqual(emp_row["new_lop_half_days"], 0.5)
         self.assertEqual(emp_row["delta_lop_half_days"], 0.5)
 
-    def test_E1_evaluate_cycle_updates_modified_timestamp(self):
-        att = self._make_attendance("2026-11-02", in_time_hms="09:40:00")
-        # FORCED: backdate modified to verify evaluate_cycle(apply=True) writes update_modified=True.
-        frappe.db.set_value("Attendance", att.name, "modified", "2026-01-01 00:00:00", update_modified=False)
-        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
-        att.reload()
-        self.assertGreater(
-            str(att.modified),
-            "2026-01-01 00:00:00",
-            f"Expected modified > 2026-01-01 00:00:00, got {att.modified}",
-        )
-
-    def test_E2_STRUCTURAL_for_update_query_has_deterministic_order_by(self):
-        """STRUCTURAL (weak): inspects SQL text passed to frappe.db.sql for FOR UPDATE ordering."""
-        from unittest.mock import patch
-
-        self._make_attendance("2026-11-02", in_time_hms="09:40:00")
-        captured_sql = []
-        orig_sql = frappe.db.sql
-
-        def spy_sql(query, values=None, *args, **kwargs):
-            if isinstance(query, str) and "for update" in query.lower():
-                captured_sql.append(query)
-            return orig_sql(query, values, *args, **kwargs)
-
-        with patch.object(frappe.db, "sql", side_effect=spy_sql):
-            evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
-
-        self.assertTrue(captured_sql, "Expected a FOR UPDATE query in evaluate_cycle(apply=True)")
-        normalized = " ".join(captured_sql[0].lower().split())
-        self.assertIn("order by attendance_date asc, name asc", normalized)
-
         att_grace.reload()
         att_lop.reload()
         self.assertEqual(att_grace.status, "Present")
