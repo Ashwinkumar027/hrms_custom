@@ -574,3 +574,24 @@ class TestAttendanceRequestCancel(IntegrationTestCase):
 
         ar.cancel()
         self.assertEqual(frappe.db.get_value("Attendance", att_name, "docstatus"), 2)
+
+    def test_t11_desk_cancel_does_not_cascade_cancel_linked_half_day_attendance(self):
+        """T11: Desk Cancel must not cascade-cancel pre-existing Attendance linked via custom_attendance_request."""
+        import json
+        from frappe.desk.form.linked_with import cancel_all_linked_docs, get_submitted_linked_docs
+
+        d = self._d(1)
+        att = self._make_attendance(d, "Half Day", half_day_status="Absent", missing_checkout=0)
+        ar = self._make_and_submit_ar("Regularization", d)
+
+        linked = get_submitted_linked_docs("Attendance Request", ar.name, ignore_doctypes_on_cancel_all=["Attendance"])
+        docs = linked.get("docs") or []
+        self.assertEqual(docs, [])
+        if docs:
+            cancel_all_linked_docs(json.dumps(docs))
+        ar.cancel()
+
+        att.reload()
+        self.assertEqual(att.docstatus, 1)
+        self.assertEqual(att.status, "Half Day")
+        self.assertIsNone(att.custom_attendance_request)

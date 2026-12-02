@@ -14,6 +14,8 @@ from hrms_custom.utils.email_utils import get_hr_sender
 
 
 class CustomAttendanceRequest(AttendanceRequest):
+    ignore_linked_doctypes = ("Attendance",)
+
     def validate(self):
         if getattr(self, "workflow_state", None) in ("Rejected", "Cancelled"):
             return
