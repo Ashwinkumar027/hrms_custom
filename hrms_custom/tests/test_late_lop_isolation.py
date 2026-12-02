@@ -329,3 +329,82 @@ class TestLateLopIsolation(IntegrationTestCase):
             pluck="name",
         )
         self.assertTrue(err, f"Expected Error Log for {self.emp2}")
+
+    def test_E5_FORCED_last_employee_normal_exception_commits_error_log_and_rolls_back_partial_write(self):
+        """FORCED: last employee (emp3) writes a row then raises RuntimeError; after test rollback(), Error Log survives, emp3 is rolled back, emp1 & emp2 persist."""
+        cycle_start, _ = get_current_cycle_dates()
+        att_date = str(cycle_start)
+        att1 = self._make_late_attendance(self.emp1, att_date)
+        att2 = self._make_late_attendance(self.emp2, att_date)
+        att3 = self._make_late_attendance(self.emp3, att_date)
+        frappe.db.commit()
+
+        def fake_evaluate(emp, c_start, c_end, apply=False):
+            if emp == self.emp3:
+                frappe.db.set_value("Attendance", att3.name, "status", "Half Day", update_modified=True)
+                raise RuntimeError("FORCED normal failure on last emp3")
+            return evaluate_cycle(emp, c_start, c_end, apply=apply)
+
+        shift_doc = frappe.get_doc("Shift Type", SHIFT_TYPE_NAME)
+        fake_logs = [{"employee": self.emp1}, {"employee": self.emp2}, {"employee": self.emp3}]
+
+        with (
+            patch("hrms.hr.doctype.shift_type.shift_type.ShiftType._process", return_value=None),
+            patch("hrms_custom.hrms_custom.utils.late_lop_engine.evaluate_cycle", side_effect=fake_evaluate),
+        ):
+            shift_doc._process(fake_logs)
+
+        frappe.db.rollback()
+
+        err = frappe.get_all(
+            "Error Log",
+            filters={"method": f"[LateLOPEngine] Auto attendance evaluation failed for {self.emp3}"},
+            pluck="name",
+        )
+        self.assertTrue(err, f"Expected committed Error Log for last employee {self.emp3} after rollback()")
+
+        att1.reload()
+        att2.reload()
+        att3.reload()
+        self.assertEqual(att3.status, "Present", f"Expected emp3 partial write rolled back to Present, got {att3.status}")
+        self.assertEqual(att1.status, "Half Day")
+        self.assertEqual(att2.status, "Half Day")
+
+    def test_E6_FORCED_last_employee_deadlock_commits_error_log_and_preserves_earlier_employees(self):
+        """FORCED: last employee (emp3) rolls back and raises QueryDeadlockError; after test rollback(), Error Log survives and emp1 & emp2 persist."""
+        cycle_start, _ = get_current_cycle_dates()
+        att_date = str(cycle_start)
+        att1 = self._make_late_attendance(self.emp1, att_date)
+        att2 = self._make_late_attendance(self.emp2, att_date)
+        att3 = self._make_late_attendance(self.emp3, att_date)
+        frappe.db.commit()
+
+        def fake_evaluate(emp, c_start, c_end, apply=False):
+            if emp == self.emp3:
+                frappe.db.set_value("Attendance", att3.name, "status", "Half Day", update_modified=True)
+                frappe.db.rollback()
+                raise frappe.QueryDeadlockError((1213, "FORCED deadlock on last emp3"))
+            return evaluate_cycle(emp, c_start, c_end, apply=apply)
+
+        shift_doc = frappe.get_doc("Shift Type", SHIFT_TYPE_NAME)
+        fake_logs = [{"employee": self.emp1}, {"employee": self.emp2}, {"employee": self.emp3}]
+
+        with (
+            patch("hrms.hr.doctype.shift_type.shift_type.ShiftType._process", return_value=None),
+            patch("hrms_custom.hrms_custom.utils.late_lop_engine.evaluate_cycle", side_effect=fake_evaluate),
+        ):
+            shift_doc._process(fake_logs)
+
+        frappe.db.rollback()
+
+        err = frappe.get_all(
+            "Error Log",
+            filters={"method": f"[LateLOPEngine] Auto attendance evaluation failed for {self.emp3}"},
+            pluck="name",
+        )
+        self.assertTrue(err, f"Expected committed Error Log for last employee {self.emp3} after rollback()")
+
+        att1.reload()
+        att2.reload()
+        self.assertEqual(att1.status, "Half Day")
+        self.assertEqual(att2.status, "Half Day")
