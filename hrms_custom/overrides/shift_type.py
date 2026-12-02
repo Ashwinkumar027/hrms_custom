@@ -81,3 +81,23 @@ class CustomShiftType(ShiftType):
             # no shift found
             return None, None
         return start_date, end_date
+
+    def _process(self, logs):
+        super()._process(logs)
+        if not logs:
+            return
+        from hrms_custom.hrms_custom.utils.late_lop_engine import (
+            evaluate_cycle,
+            get_current_cycle_dates,
+        )
+
+        cycle_start, cycle_end = get_current_cycle_dates()
+        employees = sorted({log.get("employee") for log in logs if log.get("employee")})
+        for emp in employees:
+            try:
+                evaluate_cycle(emp, cycle_start, cycle_end, apply=True)
+            except Exception:
+                frappe.log_error(
+                    title=f"[LateLOPEngine] Auto attendance evaluation failed for {emp}",
+                    message=frappe.get_traceback(),
+                )

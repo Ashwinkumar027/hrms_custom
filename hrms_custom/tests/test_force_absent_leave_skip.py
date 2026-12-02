@@ -89,6 +89,7 @@ class TestForceAbsentLeaveSkip(IntegrationTestCase):
             except Exception:
                 pass
         frappe.db.delete("Attendance", {"employee": cls.emp_leave})
+        frappe.db.delete("Attendance Request", {"employee": cls.emp_leave})
         frappe.db.delete("Employee Checkin", {"employee": cls.emp_leave})
         frappe.db.delete("Leave Application", {"employee": cls.emp_leave})
         frappe.db.commit()
@@ -171,9 +172,13 @@ class TestForceAbsentLeaveSkip(IntegrationTestCase):
         att1.reload()
         att2.reload()
 
-        self.assertEqual(att1.status, "Absent")
+        self.assertEqual(att1.status, "Half Day")
+        self.assertEqual(att1.half_day_status, "Absent")
+        self.assertEqual(att1.leave_type, "Loss of Pay")
         self.assertEqual(att1.custom_absent_due_to_missing_checkout, 1)
-        self.assertEqual(att2.status, "Absent")
+        self.assertEqual(att2.status, "Half Day")
+        self.assertEqual(att2.half_day_status, "Absent")
+        self.assertEqual(att2.leave_type, "Loss of Pay")
         self.assertEqual(att2.custom_absent_due_to_missing_checkout, 1)
 
     def test_row_with_leave_application_but_dates_not_covered_is_not_skipped(self):
@@ -190,7 +195,9 @@ class TestForceAbsentLeaveSkip(IntegrationTestCase):
         force_absent_missing_checkout.execute()
         att.reload()
 
-        self.assertEqual(att.status, "Absent")
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.half_day_status, "Absent")
+        self.assertEqual(att.leave_type, "Loss of Pay")
         self.assertEqual(att.custom_absent_due_to_missing_checkout, 1)
 
     def test_row_without_leave_application_is_processed_as_before(self):
@@ -200,7 +207,57 @@ class TestForceAbsentLeaveSkip(IntegrationTestCase):
         force_absent_missing_checkout.execute()
         att.reload()
 
-        self.assertEqual(att.status, "Absent")
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.half_day_status, "Absent")
+        self.assertEqual(att.leave_type, "Loss of Pay")
+        self.assertEqual(att.custom_absent_due_to_missing_checkout, 1)
+
+    def test_row_covered_by_unlinked_approved_full_day_request_is_skipped(self):
+        att_date = add_to_date(nowdate(), days=-2)
+        att = self._create_attendance_with_autoclosed_out(att_date, leave_application=None)
+        ar = frappe.get_doc({
+            "doctype": "Attendance Request",
+            "employee": self.emp_leave,
+            "company": TEST_COMPANY,
+            "from_date": att_date,
+            "to_date": att_date,
+            "reason": "Work From Home",
+            "explanation": "Unlinked WFH request",
+        })
+        ar.flags.ignore_permissions = True
+        ar.flags.ignore_validate = True
+        ar.insert()
+        frappe.db.set_value("Attendance Request", ar.name, "docstatus", 1, update_modified=False)
+
+        force_absent_missing_checkout.execute()
+        att.reload()
+
+        self.assertEqual(att.status, "Present")
+        self.assertNotEqual(att.custom_absent_due_to_missing_checkout, 1)
+
+    def test_row_covered_by_permission_request_is_not_skipped(self):
+        att_date = add_to_date(nowdate(), days=-2)
+        att = self._create_attendance_with_autoclosed_out(att_date, leave_application=None)
+        ar = frappe.get_doc({
+            "doctype": "Attendance Request",
+            "employee": self.emp_leave,
+            "company": TEST_COMPANY,
+            "from_date": att_date,
+            "to_date": att_date,
+            "reason": "Late In",
+            "explanation": "Short permission does not excuse missing checkout",
+        })
+        ar.flags.ignore_permissions = True
+        ar.flags.ignore_validate = True
+        ar.insert()
+        frappe.db.set_value("Attendance Request", ar.name, "docstatus", 1, update_modified=False)
+
+        force_absent_missing_checkout.execute()
+        att.reload()
+
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.half_day_status, "Absent")
+        self.assertEqual(att.leave_type, "Loss of Pay")
         self.assertEqual(att.custom_absent_due_to_missing_checkout, 1)
 
     def test_full_day_reasons_unchanged(self):
