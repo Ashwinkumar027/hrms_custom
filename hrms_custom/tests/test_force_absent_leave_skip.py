@@ -30,7 +30,10 @@ class TestForceAbsentLeaveSkip(IntegrationTestCase):
                 "country": "India",
             }).insert(ignore_permissions=True)
 
+        cls._before_wapr = set(frappe.get_all("Workflow Action Permitted Role", pluck="name"))
+        cls._created_email_queues = []
         if not frappe.db.exists("User", EMP_LEAVE_USER):
+            before_eq = set(frappe.get_all("Email Queue", pluck="name"))
             u = frappe.get_doc({
                 "doctype": "User",
                 "email": EMP_LEAVE_USER,
@@ -40,8 +43,11 @@ class TestForceAbsentLeaveSkip(IntegrationTestCase):
             })
             u.insert(ignore_permissions=True)
             u.add_roles("Employee", "Employee Self Service")
+            after_eq = set(frappe.get_all("Email Queue", pluck="name"))
+            cls._created_email_queues.extend(sorted(after_eq - before_eq))
 
         cls.emp_leave = cls._create_employee("EMP-G3-LEAVE-001", "Leave", "Employee", EMP_LEAVE_USER)
+        frappe.db.commit()
 
     @classmethod
     def _create_employee(cls, emp_id, first_name, last_name, user_id):
@@ -66,32 +72,144 @@ class TestForceAbsentLeaveSkip(IntegrationTestCase):
         return emp.name
 
     @classmethod
+    def _delete_audit_rows_for_names(cls, names):
+        if not names:
+            return
+        for dt, col in (
+            ("Version", "docname"),
+            ("Comment", "reference_name"),
+            ("Deleted Document", "deleted_name"),
+            ("Permission Log", "for_document"),
+            ("User Permission", "for_value"),
+            ("PWA Notification", "reference_document_name"),
+        ):
+            if frappe.db.exists("DocType", dt) and frappe.db.has_column(dt, col):
+                for row_name in frappe.get_all(dt, filters={col: ["in", names]}, pluck="name"):
+                    frappe.delete_doc(dt, row_name, force=True, ignore_permissions=True)
+
+    @classmethod
     def tearDownClass(cls):
         frappe.set_user("Administrator")
+        before_deleted_comments = set(
+            frappe.get_all("Comment", filters={"comment_type": "Deleted"}, pluck="name")
+        )
+        before_deleted_docs = set(frappe.get_all("Deleted Document", pluck="name"))
+
         cls._cleanup_all()
-        if cls.emp_leave and frappe.db.exists("Employee", cls.emp_leave):
-            frappe.db.delete("Employee", cls.emp_leave)
+
+        deleted_targets = []
+        up_names = []
+        if getattr(cls, "emp_leave", None):
+            up_names.extend(frappe.get_all("User Permission", filters={"for_value": cls.emp_leave}, pluck="name"))
+        up_names.extend(frappe.get_all("User Permission", filters={"user": EMP_LEAVE_USER}, pluck="name"))
+        up_names = list(set(up_names))
+        if getattr(cls, "emp_leave", None) and frappe.db.exists("Employee", cls.emp_leave):
+            frappe.delete_doc("Employee", cls.emp_leave, force=True, ignore_permissions=True)
+            deleted_targets.append(cls.emp_leave)
         if frappe.db.exists("User", EMP_LEAVE_USER):
-            frappe.db.delete("User", EMP_LEAVE_USER)
+            frappe.delete_doc("User", EMP_LEAVE_USER, force=True, ignore_permissions=True)
+            deleted_targets.append(EMP_LEAVE_USER)
+        if getattr(cls, "emp_leave", None) and frappe.db.table_exists("Tracora Employee") and frappe.db.exists("Tracora Employee", cls.emp_leave):
+            frappe.delete_doc("Tracora Employee", cls.emp_leave, force=True, ignore_permissions=True)
+        for eq_name in getattr(cls, "_created_email_queues", []):
+            if frappe.db.exists("Email Queue", eq_name):
+                frappe.delete_doc("Email Queue", eq_name, force=True, ignore_permissions=True)
+                deleted_targets.append(eq_name)
+
+        cls._delete_audit_rows_for_names(deleted_targets + up_names)
+
+        after_deleted_comments = set(
+            frappe.get_all("Comment", filters={"comment_type": "Deleted"}, pluck="name")
+        )
+        for c_name in sorted(after_deleted_comments - before_deleted_comments):
+            if frappe.db.exists("Comment", c_name):
+                frappe.delete_doc("Comment", c_name, force=True, ignore_permissions=True)
+
+        after_deleted_docs = set(frappe.get_all("Deleted Document", pluck="name"))
+        for dd_name in sorted(after_deleted_docs - before_deleted_docs):
+            if frappe.db.exists("Deleted Document", dd_name):
+                frappe.delete_doc("Deleted Document", dd_name, force=True, ignore_permissions=True)
+
+        after_wapr = set(frappe.get_all("Workflow Action Permitted Role", pluck="name"))
+        orphaned_wapr = sorted(after_wapr - getattr(cls, "_before_wapr", after_wapr))
+        if orphaned_wapr:
+            frappe.db.sql("DELETE FROM `tabWorkflow Action Permitted Role` WHERE name IN %s", (tuple(orphaned_wapr),))
+
         frappe.db.commit()
+        super().tearDownClass()
 
     @classmethod
     def _cleanup_all(cls):
         if not hasattr(cls, "emp_leave") or not cls.emp_leave:
             return
-        # Cancel and delete attendance
-        for att in frappe.get_all("Attendance", filters={"employee": cls.emp_leave}, pluck="name"):
-            try:
-                doc = frappe.get_doc("Attendance", att)
-                if doc.docstatus == 1:
-                    doc.cancel()
-                doc.delete(force=True)
-            except Exception:
-                pass
-        frappe.db.delete("Attendance", {"employee": cls.emp_leave})
-        frappe.db.delete("Attendance Request", {"employee": cls.emp_leave})
-        frappe.db.delete("Employee Checkin", {"employee": cls.emp_leave})
-        frappe.db.delete("Leave Application", {"employee": cls.emp_leave})
+        before_deleted_comments = set(
+            frappe.get_all("Comment", filters={"comment_type": "Deleted"}, pluck="name")
+        )
+        before_deleted_docs = set(frappe.get_all("Deleted Document", pluck="name"))
+
+        ar_names = frappe.get_all("Attendance Request", filters={"employee": cls.emp_leave}, pluck="name")
+        att_names = frappe.get_all("Attendance", filters={"employee": cls.emp_leave}, pluck="name")
+        chk_names = frappe.get_all("Employee Checkin", filters={"employee": cls.emp_leave}, pluck="name")
+        la_names = frappe.get_all("Leave Application", filters={"employee": cls.emp_leave}, pluck="name")
+
+        for name in ar_names:
+            wa_names = frappe.get_all(
+                "Workflow Action",
+                filters={"reference_doctype": "Attendance Request", "reference_name": name},
+                pluck="name",
+            )
+            if wa_names:
+                frappe.db.sql("DELETE FROM `tabWorkflow Action Permitted Role` WHERE parent IN %s", (wa_names,))
+            for wa_name in wa_names:
+                frappe.delete_doc("Workflow Action", wa_name, force=True, ignore_permissions=True)
+
+        for name in chk_names:
+            frappe.db.set_value("Employee Checkin", name, "attendance", None, update_modified=False)
+        for name in att_names:
+            frappe.db.set_value(
+                "Attendance",
+                name,
+                {"attendance_request": None, "custom_attendance_request": None, "leave_application": None},
+                update_modified=False,
+            )
+
+        for dt, names in (
+            ("Attendance Request", ar_names),
+            ("Attendance", att_names),
+            ("Employee Checkin", chk_names),
+            ("Leave Application", la_names),
+        ):
+            for name in names:
+                if frappe.db.exists(dt, name):
+                    doc = frappe.get_doc(dt, name)
+                    if getattr(doc, "docstatus", 0) == 1:
+                        doc.flags.ignore_permissions = True
+                        try:
+                            doc.cancel()
+                        except Exception:
+                            frappe.db.set_value(dt, name, "docstatus", 2, update_modified=False)
+                    frappe.delete_doc(dt, name, force=True, ignore_permissions=True)
+
+        all_names = ar_names + att_names + chk_names + la_names
+        cls._delete_audit_rows_for_names(all_names)
+
+        after_deleted_comments = set(
+            frappe.get_all("Comment", filters={"comment_type": "Deleted"}, pluck="name")
+        )
+        for c_name in sorted(after_deleted_comments - before_deleted_comments):
+            if frappe.db.exists("Comment", c_name):
+                frappe.delete_doc("Comment", c_name, force=True, ignore_permissions=True)
+
+        after_deleted_docs = set(frappe.get_all("Deleted Document", pluck="name"))
+        for dd_name in sorted(after_deleted_docs - before_deleted_docs):
+            if frappe.db.exists("Deleted Document", dd_name):
+                frappe.delete_doc("Deleted Document", dd_name, force=True, ignore_permissions=True)
+
+        after_wapr = set(frappe.get_all("Workflow Action Permitted Role", pluck="name"))
+        orphaned_wapr = sorted(after_wapr - getattr(cls, "_before_wapr", after_wapr))
+        if orphaned_wapr:
+            frappe.db.sql("DELETE FROM `tabWorkflow Action Permitted Role` WHERE name IN %s", (tuple(orphaned_wapr),))
+
         frappe.db.commit()
 
     def setUp(self):
@@ -315,8 +433,8 @@ class TestForceAbsentLeaveSkip(IntegrationTestCase):
     def test_force_absent_updates_modified_timestamp(self):
         att_date = add_to_date(nowdate(), days=-2)
         att = self._create_attendance_with_autoclosed_out(att_date, leave_application=None)
-        # FORCED: backdate modified to 2026-01-01 to verify execute() updates modified.
-        frappe.db.sql("UPDATE `tabAttendance` SET modified = '2026-01-01 00:00:00' WHERE name = %s", (att.name,))
+        # FORCED: backdate modified to 2026-01-01 00:00:00 to verify execute() updates modified.
+        frappe.db.set_value("Attendance", att.name, "modified", "2026-01-01 00:00:00", update_modified=False)
 
         force_absent_missing_checkout.execute()
         att.reload()
@@ -330,4 +448,8 @@ class TestForceAbsentLeaveSkip(IntegrationTestCase):
         self.assertEqual(att.early_exit, 0)
         self.assertEqual(att.custom_late_lop_applied, 0)
         self.assertEqual(att.custom_late_grace_used, 0)
-        self.assertGreater(str(att.modified), "2026-01-01 00:00:00")
+        self.assertGreater(
+            str(att.modified),
+            "2026-01-01 00:00:00",
+            f"Expected modified > 2026-01-01 00:00:00, got {att.modified}",
+        )
