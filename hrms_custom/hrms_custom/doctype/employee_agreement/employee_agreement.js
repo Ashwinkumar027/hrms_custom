@@ -50,7 +50,22 @@ frappe.ui.form.on("Employee Agreement", {
 		render_agreement(frm);
 
 		if (!frm.is_new()) {
-			frm.add_custom_button(__("Download PDF"), function () {
+			// Status banners for Employee clarity
+			if (frm.doc.esign_status === "Failed") {
+				frm.dashboard.set_headline(__("eSign request could not be completed. Please click 'Proceed to Aadhaar eSign' to retry or contact HR."), "red");
+			} else if (frm.doc.esign_status === "Pending Employee") {
+				frm.dashboard.set_headline(__("Your eSign link is ready. Please complete your Aadhaar OTP signature, or click 'Open eSign Link'."), "orange");
+			} else if (frm.doc.esign_status === "Pending Employer") {
+				frm.dashboard.set_headline(__("Your signature is complete! Waiting for Company Authorized Signatory."), "blue");
+			} else if (frm.doc.esign_status === "Signed") {
+				frm.dashboard.set_headline(__("Agreement signed via Aadhaar eSign! Click 'Download Signed PDF' to view your copy."), "green");
+			}
+
+			frm.add_custom_button(frm.doc.signed_pdf ? __("Download Signed PDF") : __("Download PDF"), function () {
+				if (frm.doc.signed_pdf) {
+					window.open(frm.doc.signed_pdf, "_blank");
+					return;
+				}
 				const url = frappe.urllib.get_full_url(
 					"/api/method/frappe.utils.print_format.download_pdf"
 					+ "?doctype=" + encodeURIComponent("Employee Agreement")
@@ -61,6 +76,59 @@ frappe.ui.form.on("Employee Agreement", {
 				);
 				window.open(url, "_blank");
 			}).addClass("btn-primary");
+
+			if (frm.doc.docstatus === 0 && (!frm.doc.esign_status || ["Not Sent", "Failed"].includes(frm.doc.esign_status))) {
+				frm.add_custom_button(__("Proceed to Aadhaar eSign"), function () {
+					frm.save().then(() => {
+						frappe.call({
+							method: "hrms_custom.api.leegality.send_for_esign",
+							args: { doc_name: frm.doc.name },
+							freeze: true,
+							freeze_message: __("Sending agreement to Leegality for eSign..."),
+							callback: function (r) {
+								if (r && r.message && r.message.sign_url) {
+									window.open(r.message.sign_url, "_blank");
+									frm.reload_doc();
+								}
+							},
+							error: function () {
+								frappe.msgprint({
+									title: __("eSign Could Not Be Started"),
+									indicator: "red",
+									message: __("Unable to initiate Aadhaar eSign right now. Please verify your Email/Phone on your Employee profile or retry in a moment.")
+								});
+								frm.reload_doc();
+							}
+						});
+					});
+				}).addClass("btn-success");
+			} else if (["Pending Employee", "Pending Employer"].includes(frm.doc.esign_status)) {
+				if (frm.doc.esign_status === "Pending Employee" && frm.doc.esign_url) {
+					frm.add_custom_button(__("Open eSign Link"), function () {
+						window.open(frm.doc.esign_url, "_blank");
+					}).addClass("btn-success");
+				}
+				frm.add_custom_button(__("Check eSign Status"), function () {
+					frappe.call({
+						method: "hrms_custom.api.leegality.check_esign_status",
+						args: { doc_name: frm.doc.name },
+						freeze: true,
+						callback: function (r) {
+							if (r && r.message) {
+								frappe.show_alert({ message: __("eSign Status: {0}", [r.message.esign_status]), indicator: "blue" });
+								frm.reload_doc();
+							}
+						},
+						error: function () {
+							frappe.msgprint({
+								title: __("Status Check Failed"),
+								indicator: "red",
+								message: __("Could not fetch the latest eSign status from Leegality. Please try again shortly.")
+							});
+						}
+					});
+				});
+			}
 		}
 	},
 

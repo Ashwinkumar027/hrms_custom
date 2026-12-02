@@ -484,12 +484,12 @@ def get_agreement_context(employee=None, company=None, doc_name=None):
 		father = (ea_doc.father_name if ea_doc and ea_doc.father_name else None) or getattr(emp_doc, "custom_father_name", None)
 		gender = (emp_doc.gender or "").lower()
 
-		if spouse:
-			data["parent_spouse_name"] = spouse
-			data["relation"] = "W/o" if gender == "female" else "H/o"
-		elif father:
+		if father:
 			data["parent_spouse_name"] = father
 			data["relation"] = "D/o" if gender == "female" else "S/o"
+		elif spouse:
+			data["parent_spouse_name"] = spouse
+			data["relation"] = "W/o" if gender == "female" else "H/o"
 		else:
 			data["parent_spouse_name"] = "____"
 			data["relation"] = "S/o, D/o or W/o"
@@ -504,7 +504,7 @@ def get_agreement_context(employee=None, company=None, doc_name=None):
 			data["age"] = str(ea_doc.age)
 
 		# Address
-		data["full_address"] = (ea_doc.full_address if (ea_doc and ea_doc.full_address) else None) or emp_doc.current_address or emp_doc.permanent_address or ""
+		data["full_address"] = (ea_doc.full_address if (ea_doc and ea_doc.full_address) else None) or emp_doc.permanent_address or emp_doc.current_address or ""
 
 	if company:
 		comp_name = frappe.db.get_value("Company", company, "company_name")

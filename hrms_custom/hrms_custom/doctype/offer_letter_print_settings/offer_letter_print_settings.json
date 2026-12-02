@@ -25,7 +25,16 @@
   "cin_number",
   "sebi_registration_no",
   "amfi_registration_no",
-  "business_description"
+  "business_description",
+  "leegality_esign_section",
+  "enable_leegality_esign",
+  "leegality_base_url",
+  "leegality_auth_token",
+  "column_break_leegality",
+  "leegality_private_salt",
+  "leegality_profile_id",
+  "signatory_email",
+  "signatory_phone"
  ],
  "fields": [
   {
@@ -151,12 +160,58 @@
    "fieldname": "active_agreement_version",
    "fieldtype": "Data",
    "label": "Active Agreement Version"
+  },
+  {
+   "fieldname": "leegality_esign_section",
+   "fieldtype": "Section Break",
+   "label": "Leegality eSign Settings"
+  },
+  {
+   "default": "0",
+   "fieldname": "enable_leegality_esign",
+   "fieldtype": "Check",
+   "label": "Enable Leegality eSign"
+  },
+  {
+   "default": "https://app1.leegality.com/api/v3.0",
+   "fieldname": "leegality_base_url",
+   "fieldtype": "Data",
+   "label": "Leegality Base URL"
+  },
+  {
+   "fieldname": "leegality_auth_token",
+   "fieldtype": "Password",
+   "label": "Leegality Auth Token"
+  },
+  {
+   "fieldname": "column_break_leegality",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "leegality_private_salt",
+   "fieldtype": "Password",
+   "label": "Leegality Private Salt"
+  },
+  {
+   "fieldname": "leegality_profile_id",
+   "fieldtype": "Data",
+   "label": "Leegality Profile / Workflow ID"
+  },
+  {
+   "fieldname": "signatory_email",
+   "fieldtype": "Data",
+   "label": "Signatory Email (for Dual eSign)"
+  },
+  {
+   "fieldname": "signatory_phone",
+   "fieldtype": "Data",
+   "label": "Signatory Phone (for Dual eSign)"
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-20 14:45:00.000000",
+ "modified": "2026-12-02 15:38:00.000000",
  "modified_by": "Administrator",
  "module": "HRMS custom",
  "name": "Offer Letter Print Settings",

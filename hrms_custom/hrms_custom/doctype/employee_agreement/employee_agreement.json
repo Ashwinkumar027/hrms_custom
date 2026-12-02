@@ -26,7 +26,13 @@
   "date",
   "place",
   "witness_name",
-  "amended_from"
+  "amended_from",
+  "leegality_esign_section",
+  "esign_status",
+  "leegality_document_id",
+  "column_break_esign",
+  "esign_url",
+  "signed_pdf"
  ],
  "fields": [
   {
@@ -106,7 +112,7 @@
   {
    "fieldname": "section_break_agreement",
    "fieldtype": "Section Break",
-   "label": "Employment Agreement — Please Read Before Signing"
+   "label": "Employment Agreement \u2014 Please Read Before Signing"
   },
   {
    "fieldname": "agreement_html",
@@ -157,11 +163,47 @@
    "print_hide": 1,
    "read_only": 1,
    "search_index": 1
+  },
+  {
+   "fieldname": "leegality_esign_section",
+   "fieldtype": "Section Break",
+   "label": "Leegality eSign"
+  },
+  {
+   "default": "Not Sent",
+   "fieldname": "esign_status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "eSign Status",
+   "options": "Not Sent\nPending Employee\nPending Employer\nSigned\nFailed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "leegality_document_id",
+   "fieldtype": "Data",
+   "label": "Leegality Document ID",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_esign",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "esign_url",
+   "fieldtype": "Data",
+   "label": "eSign URL",
+   "read_only": 1
+  },
+  {
+   "fieldname": "signed_pdf",
+   "fieldtype": "Attach",
+   "label": "Signed PDF",
+   "read_only": 1
   }
  ],
  "is_submittable": 1,
  "links": [],
- "modified": "2026-07-09 16:18:45.076965",
+ "modified": "2026-12-02 15:38:00.000000",
  "modified_by": "Administrator",
  "module": "HRMS custom",
  "name": "Employee Agreement",

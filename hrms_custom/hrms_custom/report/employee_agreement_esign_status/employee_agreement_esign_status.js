@@ -1,0 +1,42 @@
+// Copyright (c) 2026, ASHWIN and contributors
+// For license information, please see license.txt
+
+frappe.query_reports["Employee Agreement eSign Status"] = {
+	filters: [
+		{
+			fieldname: "company",
+			label: __("Company"),
+			fieldtype: "Link",
+			options: "Company",
+		},
+		{
+			fieldname: "department",
+			label: __("Department"),
+			fieldtype: "Link",
+			options: "Department",
+		},
+		{
+			fieldname: "esign_status",
+			label: __("eSign Status"),
+			fieldtype: "Select",
+			options: "All\nNot Created\nNot Sent\nPending Employee\nPending Employer\nSigned\nFailed",
+			default: "All",
+		},
+	],
+	formatter: function (value, row, column, data, default_formatter) {
+		value = default_formatter(value, row, column, data);
+		if (column.fieldname === "esign_status" && data) {
+			if (data.esign_status === "Signed") {
+				value = `<span class="indicator-pill green">${value}</span>`;
+			} else if (["Pending Employee", "Pending Employer"].includes(data.esign_status)) {
+				value = `<span class="indicator-pill orange">${value}</span>`;
+			} else {
+				value = `<span class="indicator-pill red">${value}</span>`;
+			}
+		}
+		if (column.fieldname === "signed_pdf" && data && data.signed_pdf) {
+			value = `<a href="${data.signed_pdf}" target="_blank">View Signed PDF</a>`;
+		}
+		return value;
+	},
+};

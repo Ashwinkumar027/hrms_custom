@@ -241,7 +241,8 @@ scheduler_events = {
         "hrms_custom.hrms_custom.utils.late_lop_processor.process_late_deductions"
     ],
     "hourly": [
-        "hrms_custom.tasks.auto_close_stale_checkins.execute"
+        "hrms_custom.tasks.auto_close_stale_checkins.execute",
+        "hrms_custom.api.leegality.reconcile_pending_esigns"
     ],
     "hourly_long": [
         "hrms_custom.hrms_custom.utils.force_absent_missing_checkout.execute"
