@@ -563,10 +563,12 @@ class CustomAttendanceRequest(AttendanceRequest):
         att = frappe.db.get_value(
             "Attendance",
             attendance_name,
-            ["status", "in_time", "out_time", "custom_absent_due_to_missing_checkout"],
+            ["status", "in_time", "out_time", "custom_absent_due_to_missing_checkout", "leave_application"],
             as_dict=True,
         )
         if not att or att.status != "Half Day":
+            return
+        if att.get("leave_application"):
             return
         if att.get("custom_absent_due_to_missing_checkout"):
             return
