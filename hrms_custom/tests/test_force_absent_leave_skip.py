@@ -238,6 +238,7 @@ class TestForceAbsentLeaveSkip(IntegrationTestCase):
         from unittest.mock import patch
 
         att = self._create_attendance_with_autoclosed_out(add_to_date(nowdate(), days=-2))
+        frappe.db.commit()
         orig_sql = frappe.db.sql
         calls = {"count": 0}
 

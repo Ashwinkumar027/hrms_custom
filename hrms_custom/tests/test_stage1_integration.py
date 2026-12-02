@@ -14,6 +14,7 @@ DATE_I1 = "2026-11-28"
 DATE_I2_A = "2026-11-29"
 DATE_I2_B = "2026-11-30"
 DATE_I3 = "2026-12-01"
+DATES_I5 = ("2026-11-21", "2026-11-22", "2026-11-23")
 
 
 class TestStage1Integration(IntegrationTestCase):
@@ -185,6 +186,8 @@ class TestStage1Integration(IntegrationTestCase):
             tracora_depts = frappe.get_all("Department", filters={"company": TEST_COMPANY}, pluck="name")
 
         for dt, name in reversed(doc_list):
+            if dt == "Employee Checkin" and frappe.db.exists(dt, name):
+                frappe.db.set_value("Employee Checkin", name, "attendance", None, update_modified=False)
             if dt == "Attendance" and frappe.db.exists(dt, name):
                 frappe.db.set_value(
                     "Attendance",
@@ -506,3 +509,58 @@ class TestStage1Integration(IntegrationTestCase):
         att.reload()
         self.assertEqual(att.docstatus, 1)
         self.assertEqual(att.status, "Half Day")
+
+    def test_I5_FORCED_deadlock_on_middle_row_preserves_earlier_rows(self):
+        """I5 (FORCED): Simulated deadlock + rollback on middle row must not lose earlier rows."""
+        from unittest.mock import patch
+        import hrms_custom.hrms_custom.utils.force_absent_missing_checkout as famc
+
+        atts = []
+        for d in DATES_I5:
+            att = frappe.get_doc({
+                "doctype": "Attendance",
+                "employee": self.emp,
+                "company": TEST_COMPANY,
+                "attendance_date": d,
+                "status": "Present",
+                "shift": SHIFT_TYPE_NAME,
+            }).insert(ignore_permissions=True)
+            att.submit()
+            self._track("Attendance", att.name)
+
+            chk = frappe.get_doc({
+                "doctype": "Employee Checkin",
+                "employee": self.emp,
+                "log_type": "OUT",
+                "time": f"{d} 23:59:00",
+                "custom_auto_closed": 1,
+                "skip_auto_attendance": 1,
+            }).insert(ignore_permissions=True)
+            frappe.db.set_value("Employee Checkin", chk.name, "attendance", att.name, update_modified=False)
+            self._track("Employee Checkin", chk.name)
+            atts.append(att)
+
+        # Commit fixtures so rollback in the simulated deadlock only affects uncommitted execute() writes
+        frappe.db.commit()
+
+        middle_name = atts[1].name
+        orig_set_value = frappe.db.set_value
+        calls = {"middle_attempts": 0}
+
+        def flaky_set_value(dt, dn, *args, **kwargs):
+            if dt == "Attendance" and dn == middle_name and calls["middle_attempts"] == 0:
+                calls["middle_attempts"] += 1
+                # FORCED: simulate MariaDB error 1213 rolling back the active transaction
+                frappe.db.rollback()
+                raise frappe.QueryDeadlockError("Simulated MariaDB 1213 deadlock")
+            return orig_set_value(dt, dn, *args, **kwargs)
+
+        with patch.object(frappe.db, "set_value", side_effect=flaky_set_value):
+            famc.execute()
+
+        frappe.db.commit()
+        self.assertEqual(calls["middle_attempts"], 1)
+        for att in atts:
+            att.reload()
+            self.assertEqual(att.status, "Absent", f"Row {att.name} ({att.attendance_date}) lost Absent status!")
+            self.assertEqual(att.custom_absent_due_to_missing_checkout, 1)

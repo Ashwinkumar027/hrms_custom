@@ -113,10 +113,12 @@ def _force_absent(att, max_retries=3):
                 },
                 update_modified=True,
             )
+            frappe.db.commit()
             return True
         except Exception as exc:
             if not _is_deadlock_error(exc) or attempt >= max_retries:
                 raise
+            frappe.db.rollback()
             time.sleep(0.05 * attempt)
 
 
