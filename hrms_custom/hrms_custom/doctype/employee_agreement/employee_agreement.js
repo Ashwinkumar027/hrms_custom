@@ -79,7 +79,7 @@ frappe.ui.form.on("Employee Agreement", {
 
 			if (frm.doc.docstatus === 0 && (!frm.doc.esign_status || ["Not Sent", "Failed"].includes(frm.doc.esign_status))) {
 				frm.add_custom_button(__("Proceed to Aadhaar eSign"), function () {
-					frm.save().then(() => {
+					const trigger_esign = () => {
 						frappe.call({
 							method: "hrms_custom.api.leegality.send_for_esign",
 							args: { doc_name: frm.doc.name },
@@ -100,7 +100,12 @@ frappe.ui.form.on("Employee Agreement", {
 								frm.reload_doc();
 							}
 						});
-					});
+					};
+					if (frm.is_dirty()) {
+						frm.save().then(trigger_esign);
+					} else {
+						trigger_esign();
+					}
 				}).addClass("btn-success");
 			} else if (["Pending Employee", "Pending Employer"].includes(frm.doc.esign_status)) {
 				if (frm.doc.esign_status === "Pending Employee" && frm.doc.esign_url) {
