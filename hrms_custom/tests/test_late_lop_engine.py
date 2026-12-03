@@ -426,7 +426,8 @@ class TestLateLopEngine(IntegrationTestCase):
         att_on_time.reload()
         att_late.reload()
         self.assertEqual(att_on_time.status, "Present")
-        self.assertEqual(att_on_time.custom_late_grace_used, 0)
+        self.assertEqual(att_on_time.custom_late_grace_used, 1)
+        self.assertEqual(att_on_time.custom_late_lop_applied, 0)
         self.assertEqual(att_late.status, "Present")
         self.assertEqual(att_late.custom_late_grace_used, 1)
         self.assertEqual(att_late.custom_late_lop_applied, 0)
@@ -438,9 +439,11 @@ class TestLateLopEngine(IntegrationTestCase):
         self.assertEqual(len(res), 2)
         att_within.reload()
         att_over.reload()
-        self.assertEqual(att_within.status, "Present")
-        self.assertEqual(att_within.custom_late_grace_used, 1)
-        self.assertEqual(att_within.custom_late_lop_applied, 0)
+        self.assertEqual(att_within.status, "Half Day")
+        self.assertEqual(att_within.half_day_status, "Absent")
+        self.assertEqual(att_within.leave_type, "Loss of Pay")
+        self.assertEqual(att_within.custom_late_lop_applied, 1)
+        self.assertEqual(att_within.custom_late_grace_used, 0)
         self.assertEqual(att_over.status, "Half Day")
         self.assertEqual(att_over.half_day_status, "Absent")
         self.assertEqual(att_over.leave_type, "Loss of Pay")
@@ -957,3 +960,79 @@ class TestLateLopEngine(IntegrationTestCase):
         self.assertTrue(captured_sql, "Expected a FOR UPDATE query in evaluate_cycle(apply=True)")
         normalized = " ".join(captured_sql[0].lower().split())
         self.assertIn("order by attendance_date asc, name asc", normalized)
+
+    def _in_time_with_offset(self, att_date, minutes=0, seconds=0):
+        from datetime import timedelta
+
+        start_time = frappe.db.get_value("Shift Type", SHIFT_MAIN, "start_time")
+        shift_start = get_datetime(f"{att_date} {start_time}")
+        return (shift_start + timedelta(minutes=minutes, seconds=seconds)).strftime("%H:%M:%S")
+
+    def test_B1_boundary_00_00_is_on_time(self):
+        att = self._make_attendance("2026-11-02", in_time_hms=self._in_time_with_offset("2026-11-02", 0, 0))
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        att.reload()
+        self.assertEqual(att.status, "Present")
+        self.assertIsNone(att.leave_type)
+        self.assertIsNone(att.half_day_status)
+        self.assertEqual(att.custom_late_lop_applied, 0)
+        self.assertEqual(att.custom_late_grace_used, 0)
+
+    def test_B2_boundary_15_59_is_on_time(self):
+        att = self._make_attendance("2026-11-02", in_time_hms=self._in_time_with_offset("2026-11-02", 15, 59))
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        att.reload()
+        self.assertEqual(att.status, "Present")
+        self.assertIsNone(att.leave_type)
+        self.assertIsNone(att.half_day_status)
+        self.assertEqual(att.custom_late_lop_applied, 0)
+        self.assertEqual(att.custom_late_grace_used, 0)
+
+    def test_B3_boundary_16_00_is_late_grace_day(self):
+        att = self._make_attendance("2026-11-02", in_time_hms=self._in_time_with_offset("2026-11-02", 16, 0))
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        att.reload()
+        self.assertEqual(att.status, "Present")
+        self.assertIsNone(att.leave_type)
+        self.assertIsNone(att.half_day_status)
+        self.assertEqual(att.custom_late_lop_applied, 0)
+        self.assertEqual(att.custom_late_grace_used, 1)
+
+    def test_B4_boundary_30_59_is_late_grace_day(self):
+        att = self._make_attendance("2026-11-02", in_time_hms=self._in_time_with_offset("2026-11-02", 30, 59))
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        att.reload()
+        self.assertEqual(att.status, "Present")
+        self.assertIsNone(att.leave_type)
+        self.assertIsNone(att.half_day_status)
+        self.assertEqual(att.custom_late_lop_applied, 0)
+        self.assertEqual(att.custom_late_grace_used, 1)
+
+    def test_B5_boundary_31_00_is_half_day_lop(self):
+        att = self._make_attendance("2026-11-02", in_time_hms=self._in_time_with_offset("2026-11-02", 31, 0))
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        att.reload()
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.half_day_status, "Absent")
+        self.assertEqual(att.leave_type, "Loss of Pay")
+        self.assertEqual(att.custom_late_lop_applied, 1)
+        self.assertEqual(att.custom_late_grace_used, 0)
+
+    def test_B6_boundary_16_00_after_grace_exhausted_is_half_day_lop(self):
+        prior_dates = ["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06"]
+        prior_atts = [
+            self._make_attendance(d, in_time_hms=self._in_time_with_offset(d, 20, 0))
+            for d in prior_dates
+        ]
+        sixth = self._make_attendance("2026-11-09", in_time_hms=self._in_time_with_offset("2026-11-09", 16, 0))
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        for att in prior_atts:
+            att.reload()
+            self.assertEqual(att.custom_late_grace_used, 1)
+            self.assertEqual(att.custom_late_lop_applied, 0)
+        sixth.reload()
+        self.assertEqual(sixth.status, "Half Day")
+        self.assertEqual(sixth.half_day_status, "Absent")
+        self.assertEqual(sixth.leave_type, "Loss of Pay")
+        self.assertEqual(sixth.custom_late_lop_applied, 1)
+        self.assertEqual(sixth.custom_late_grace_used, 0)

@@ -146,14 +146,15 @@ def evaluate_cycle(employee, cycle_start, cycle_end, apply=False):
             if minutes_late is None:
                 continue
 
-            if minutes_late <= shift_cfg.grace_period:
+            # HR rule confirmed in writing 3 Dec 2026: on time before G minutes, grace day from G to L minutes, Half Day Loss of Pay from L minutes
+            if minutes_late < shift_cfg.grace_period:
                 new_status = "Present"
                 new_leave_type = None
                 new_half_day_status = None
                 new_lop = 0
                 new_grace = 0
                 reason = "Reversed: on time" if old_lop == 1 else "On time within grace period"
-            elif minutes_late > shift_cfg.grace_time_limit:
+            elif minutes_late >= shift_cfg.grace_time_limit:
                 new_status = "Half Day"
                 new_leave_type = LOP_LEAVE_TYPE
                 new_half_day_status = "Absent"
