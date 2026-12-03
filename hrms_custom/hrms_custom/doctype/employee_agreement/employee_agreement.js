@@ -87,7 +87,7 @@ frappe.ui.form.on("Employee Agreement", {
 							freeze_message: __("Sending agreement to Leegality for eSign..."),
 							callback: function (r) {
 								if (r && r.message && r.message.sign_url) {
-									window.open(r.message.sign_url, "_blank");
+									frm.__esign_win = window.open(r.message.sign_url, "_blank");
 									frm.reload_doc();
 								}
 							},
@@ -110,9 +110,10 @@ frappe.ui.form.on("Employee Agreement", {
 			} else if (["Pending Employee", "Pending Employer"].includes(frm.doc.esign_status)) {
 				if (frm.doc.esign_status === "Pending Employee" && frm.doc.esign_url) {
 					frm.add_custom_button(__("Open eSign Link"), function () {
-						window.open(frm.doc.esign_url, "_blank");
+						frm.__esign_win = window.open(frm.doc.esign_url, "_blank");
 					}).addClass("btn-success");
 				}
+				start_esign_auto_poll(frm);
 				frm.add_custom_button(__("Check eSign Status"), function () {
 					frappe.call({
 						method: "hrms_custom.api.leegality.check_esign_status",
@@ -134,6 +135,8 @@ frappe.ui.form.on("Employee Agreement", {
 					});
 				});
 			}
+		} else {
+			stop_esign_auto_poll(frm);
 		}
 	},
 
@@ -283,6 +286,66 @@ frappe.ui.form.on("Employee Agreement", {
 	},
 });
 
+
+function stop_esign_auto_poll(frm) {
+	if (frm.__esign_poll_timer) {
+		clearInterval(frm.__esign_poll_timer);
+		frm.__esign_poll_timer = null;
+	}
+	if (frm.__esign_focus_handler) {
+		$(window).off("focus", frm.__esign_focus_handler);
+		frm.__esign_focus_handler = null;
+	}
+}
+
+function start_esign_auto_poll(frm) {
+	stop_esign_auto_poll(frm);
+	if (!frm.doc.name || frm.is_new()) return;
+
+	let attempts = 0;
+	let in_flight = false;
+
+	const poll_once = () => {
+		if (in_flight || !["Pending Employee", "Pending Employer"].includes(frm.doc.esign_status)) {
+			return;
+		}
+		if (attempts >= 60) {
+			stop_esign_auto_poll(frm);
+			return;
+		}
+		attempts += 1;
+		in_flight = true;
+
+		frappe.call({
+			method: "hrms_custom.api.leegality.check_esign_status",
+			args: { doc_name: frm.doc.name },
+			callback: function (r) {
+				in_flight = false;
+				if (r && r.message && r.message.esign_status && !["Pending Employee", "Pending Employer"].includes(r.message.esign_status)) {
+					stop_esign_auto_poll(frm);
+					try {
+						if (frm.__esign_win && !frm.__esign_win.closed) {
+							frm.__esign_win.close();
+						}
+					} catch (e) {}
+					window.focus();
+					frappe.show_alert({
+						message: __("eSign Status updated: {0}", [r.message.esign_status]),
+						indicator: r.message.esign_status === "Signed" ? "green" : "blue"
+					});
+					frm.reload_doc();
+				}
+			},
+			error: function () {
+				in_flight = false;
+			}
+		});
+	};
+
+	frm.__esign_poll_timer = setInterval(poll_once, 5000);
+	frm.__esign_focus_handler = () => poll_once();
+	$(window).on("focus", frm.__esign_focus_handler);
+}
 
 function fetch_and_set_reporting_manager(frm) {
 	if (!frm.doc.employee) return;
