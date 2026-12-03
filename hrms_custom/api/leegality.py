@@ -41,7 +41,7 @@ def _get_settings(company):
 def send_for_esign(doc_name):
 	"""Generate Employee Agreement PDF and send to Leegality for Aadhaar OTP eSign."""
 	doc = frappe.get_doc("Employee Agreement", doc_name)
-	settings, auth_token, _ = _get_settings(doc.company)
+	settings, auth_token, _salt = _get_settings(doc.company)
 
 	emp = frappe.db.get_value(
 		"Employee",
@@ -99,7 +99,16 @@ def send_for_esign(doc_name):
 			json=payload,
 			timeout=(10, 30),
 		)
-		data = resp.json()
+		try:
+			data = resp.json()
+		except ValueError:
+			frappe.log_error(
+				title=f"Leegality Non-JSON Response: {doc.name}",
+				message=f"URL: {base_url}/sign/request\nHTTP {resp.status_code}\nBody: {resp.text[:2000]}",
+			)
+			frappe.db.set_value("Employee Agreement", doc.name, "esign_status", "Failed")
+			frappe.db.commit()
+			frappe.throw(_("Leegality returned HTTP {0}. Please check Error Log and Base URL/Auth Token.").format(resp.status_code))
 		if resp.status_code != 200 or data.get("status") == 0:
 			frappe.log_error(
 				title=f"Leegality API Error: {doc.name}",
@@ -159,7 +168,7 @@ def webhook():
 			return {"status": "ignored", "reason": "agreement not found"}
 
 		company = frappe.db.get_value("Employee Agreement", ea_name, "company")
-		_, _, private_salt = _get_settings(company)
+		_s, _t, private_salt = _get_settings(company)
 
 		mac = payload.get("mac") or frappe.get_request_header("X-Leegality-Mac")
 		if private_salt and mac:
@@ -194,7 +203,7 @@ def process_leegality_webhook(ea_name):
 		doc = frappe.get_doc("Employee Agreement", ea_name)
 		if doc.docstatus == 1 and doc.esign_status == "Signed":
 			return {"esign_status": "Signed", "idempotent_skip": True}
-		settings, auth_token, _ = _get_settings(doc.company)
+		settings, auth_token, _salt = _get_settings(doc.company)
 		return _sync_document_status(doc, settings, auth_token)
 	except Exception:
 		frappe.log_error(
@@ -227,7 +236,7 @@ def reconcile_pending_esigns():
 	for ea_name in pending:
 		try:
 			doc = frappe.get_doc("Employee Agreement", ea_name)
-			settings, auth_token, _ = _get_settings(doc.company)
+			settings, auth_token, _salt = _get_settings(doc.company)
 			_sync_document_status(doc, settings, auth_token)
 		except Exception:
 			frappe.log_error(
