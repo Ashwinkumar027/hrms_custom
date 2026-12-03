@@ -127,11 +127,13 @@
   {
    "fieldname": "employee_signature",
    "fieldtype": "Signature",
+   "hidden": 1,
    "label": "Employee Signature"
   },
   {
    "fieldname": "employee_signature_upload",
    "fieldtype": "Attach Image",
+   "hidden": 1,
    "label": "Employee Signature (Upload)"
   },
   {
