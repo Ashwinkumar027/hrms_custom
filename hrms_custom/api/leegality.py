@@ -263,19 +263,34 @@ def _sync_document_status(doc, settings, auth_token):
 
 	if all_signed:
 		file_b64 = res_data.get("file")
-		if file_b64 and not doc.signed_pdf:
+		if not file_b64 and isinstance(res_data.get("files"), list) and res_data["files"]:
+			first_f = res_data["files"][0]
+			file_b64 = first_f.get("file") if isinstance(first_f, dict) else first_f
+
+		pdf_content = base64.b64decode(file_b64) if file_b64 else None
+		if not pdf_content and res_data.get("fileUrl"):
+			pdf_resp = session.get(res_data["fileUrl"], timeout=(10, 30))
+			if pdf_resp.status_code == 200:
+				pdf_content = pdf_resp.content
+
+		if pdf_content and not doc.signed_pdf:
 			file_doc = frappe.get_doc(
 				{
 					"doctype": "File",
 					"file_name": f"Signed_Employee_Agreement_{doc.employee}.pdf",
 					"attached_to_doctype": "Employee Agreement",
 					"attached_to_name": doc.name,
-					"content": base64.b64decode(file_b64),
+					"content": pdf_content,
 					"is_private": 1,
 				}
 			)
 			file_doc.insert(ignore_permissions=True)
 			doc.signed_pdf = file_doc.file_url
+		elif not pdf_content and not doc.signed_pdf:
+			frappe.log_error(
+				title=f"Leegality Signed PDF Missing: {doc.name}",
+				message=f"Keys in res_data: {list(res_data.keys())}",
+			)
 
 		doc.esign_status = "Signed"
 		doc.flags.ignore_permissions = True
