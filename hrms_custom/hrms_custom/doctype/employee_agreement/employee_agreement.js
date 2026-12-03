@@ -642,8 +642,6 @@ function build_agreement_html(frm, ctx) {
 				<div class="ea-cname">${company_name.toUpperCase()}</div>
 				<div class="ea-caddr">
 					${company_address ? company_address + " &nbsp;|&nbsp; " : ""}
-					${company_pan !== "____" ? "<b>PAN:</b> " + company_pan + " &nbsp;|&nbsp; " : ""}
-					${email !== "____" ? "<b>Email:</b> " + email : ""}
 				</div>
 			</div>
 			<div class="ea-page-badge">Page 1 of 9</div>
@@ -677,8 +675,6 @@ function build_agreement_html(frm, ctx) {
 				<div class="ea-cname">${company_name.toUpperCase()}</div>
 				<div class="ea-caddr">
 					${company_address ? company_address + " &nbsp;|&nbsp; " : ""}
-					${company_pan !== "____" ? "<b>PAN:</b> " + company_pan + " &nbsp;|&nbsp; " : ""}
-					${email !== "____" ? "<b>Email:</b> " + email : ""}
 				</div>
 			</div>
 			<div class="ea-page-badge">Page 2 of 9</div>
@@ -706,8 +702,6 @@ ${roles_html}
 				<div class="ea-cname">${company_name.toUpperCase()}</div>
 				<div class="ea-caddr">
 					${company_address ? company_address + " &nbsp;|&nbsp; " : ""}
-					${company_pan !== "____" ? "<b>PAN:</b> " + company_pan + " &nbsp;|&nbsp; " : ""}
-					${email !== "____" ? "<b>Email:</b> " + email : ""}
 				</div>
 			</div>
 			<div class="ea-page-badge">Page 3 of 9</div>
@@ -739,8 +733,6 @@ ${roles_html}
 				<div class="ea-cname">${company_name.toUpperCase()}</div>
 				<div class="ea-caddr">
 					${company_address ? company_address + " &nbsp;|&nbsp; " : ""}
-					${company_pan !== "____" ? "<b>PAN:</b> " + company_pan + " &nbsp;|&nbsp; " : ""}
-					${email !== "____" ? "<b>Email:</b> " + email : ""}
 				</div>
 			</div>
 			<div class="ea-page-badge">Page 4 of 9</div>
@@ -767,8 +759,6 @@ ${roles_html}
 				<div class="ea-cname">${company_name.toUpperCase()}</div>
 				<div class="ea-caddr">
 					${company_address ? company_address + " &nbsp;|&nbsp; " : ""}
-					${company_pan !== "____" ? "<b>PAN:</b> " + company_pan + " &nbsp;|&nbsp; " : ""}
-					${email !== "____" ? "<b>Email:</b> " + email : ""}
 				</div>
 			</div>
 			<div class="ea-page-badge">Page 5 of 9</div>
@@ -797,8 +787,6 @@ ${roles_html}
 				<div class="ea-cname">${company_name.toUpperCase()}</div>
 				<div class="ea-caddr">
 					${company_address ? company_address + " &nbsp;|&nbsp; " : ""}
-					${company_pan !== "____" ? "<b>PAN:</b> " + company_pan + " &nbsp;|&nbsp; " : ""}
-					${email !== "____" ? "<b>Email:</b> " + email : ""}
 				</div>
 			</div>
 			<div class="ea-page-badge">Page 6 of 9</div>
@@ -827,8 +815,6 @@ ${roles_html}
 				<div class="ea-cname">${company_name.toUpperCase()}</div>
 				<div class="ea-caddr">
 					${company_address ? company_address + " &nbsp;|&nbsp; " : ""}
-					${company_pan !== "____" ? "<b>PAN:</b> " + company_pan + " &nbsp;|&nbsp; " : ""}
-					${email !== "____" ? "<b>Email:</b> " + email : ""}
 				</div>
 			</div>
 			<div class="ea-page-badge">Page 7 of 9</div>
@@ -855,8 +841,6 @@ ${roles_html}
 				<div class="ea-cname">${company_name.toUpperCase()}</div>
 				<div class="ea-caddr">
 					${company_address ? company_address + " &nbsp;|&nbsp; " : ""}
-					${company_pan !== "____" ? "<b>PAN:</b> " + company_pan + " &nbsp;|&nbsp; " : ""}
-					${email !== "____" ? "<b>Email:</b> " + email : ""}
 				</div>
 			</div>
 			<div class="ea-page-badge">Page 8 of 9</div>
@@ -884,8 +868,6 @@ ${roles_html}
 				<div class="ea-cname">${company_name.toUpperCase()}</div>
 				<div class="ea-caddr">
 					${company_address ? company_address + " &nbsp;|&nbsp; " : ""}
-					${company_pan !== "____" ? "<b>PAN:</b> " + company_pan + " &nbsp;|&nbsp; " : ""}
-					${email !== "____" ? "<b>Email:</b> " + email : ""}
 				</div>
 			</div>
 			<div class="ea-page-badge">Page 9 of 9</div>
