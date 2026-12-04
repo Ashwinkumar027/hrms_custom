@@ -1,6 +1,11 @@
 frappe.ui.form.on("Employee Agreement", {
 	onload(frm) {
 		const is_hr = frappe.user_roles.some(r => ["HR Manager", "HR User", "System Manager", "Administrator"].includes(r));
+		if (!is_hr) {
+			frm.set_query("employee", () => ({
+				filters: { user_id: frappe.session.user }
+			}));
+		}
 		if (frm.is_new() && !is_hr) {
 			frappe.db.get_value("Employee", {"user_id": frappe.session.user}, ["name", "employee_name", "company", "designation", "date_of_joining"], (r) => {
 				if (r && r.name) {

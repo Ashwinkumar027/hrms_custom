@@ -7,6 +7,13 @@ from hrms_custom.hrms_custom.utils.signature_utils import merge_or_allow_insert
 
 class EmployeeAgreement(Document):
 	def validate(self):
+		if frappe.session.user != "Administrator" and not any(
+			r in frappe.get_roles() for r in ("System Manager", "HR Manager", "HR User")
+		):
+			emp_user = frappe.db.get_value("Employee", self.employee, "user_id") if self.employee else None
+			if emp_user != frappe.session.user:
+				frappe.throw(_("You can only create or edit your own Employee Agreement."))
+
 		has_draw = bool(self.employee_signature and str(self.employee_signature).strip())
 		has_upload = bool(self.employee_signature_upload and str(self.employee_signature_upload).strip())
 
