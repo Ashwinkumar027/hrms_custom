@@ -35,7 +35,9 @@ frappe.query_reports["Employee Agreement eSign Status"] = {
 			}
 		}
 		if (column.fieldname === "signed_pdf" && data && data.signed_pdf) {
-			value = `<a href="${data.signed_pdf}" target="_blank">View Signed PDF</a>`;
+			const url = frappe.utils.escape_html(data.signed_pdf);
+			const emp = frappe.utils.escape_html(data.employee_name || data.employee || "Signed Agreement");
+			value = `<a href="#" onclick="event.preventDefault(); const d = new frappe.ui.Dialog({title: '${emp} — Signed PDF', size: 'extra-large', fields: [{fieldtype: 'HTML', fieldname: 'pdf_html', options: '<iframe src=\\'${url}\\' style=\\'width:100%;height:78vh;border:none;\\'></iframe>'}]}); d.show();">Preview</a> &nbsp;|&nbsp; <a href="${url}" download>Download</a>`;
 		}
 		return value;
 	},
