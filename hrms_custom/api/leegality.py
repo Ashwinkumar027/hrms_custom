@@ -84,6 +84,7 @@ def send_for_esign(doc_name):
 		base_url = (settings.leegality_base_url or "https://app1.leegality.com/api/v3.0").rstrip("/")
 		payload = {
 			"profileId": settings.leegality_profile_id,
+			"redirectUrl": frappe.utils.get_url(f"/desk/employee-agreement/{doc.name}"),
 			"file": {
 				"name": f"Employee_Agreement_{doc.employee}.pdf",
 				"file": pdf_b64,
