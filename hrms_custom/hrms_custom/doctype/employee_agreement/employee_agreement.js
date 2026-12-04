@@ -166,27 +166,15 @@ frappe.ui.form.on("Employee Agreement", {
 							frm.__master_empty_fields.full_address = true;
 						}
 
-						if (!frm.doc.place && ctx.place) frm.set_value("place", ctx.place);
+						frm.set_value("place", ctx.place || "");
 						if (!frm.doc.date) frm.set_value("date", frappe.datetime.get_today());
-						if (!frm.doc.aadhaar_name && frm.doc.employee_name) frm.set_value("aadhaar_name", frm.doc.employee_name);
-						if (!frm.doc.father_name && ctx.parent_spouse_name && ctx.parent_spouse_name !== "____") {
-							frm.set_value("father_name", ctx.parent_spouse_name);
-						}
-						if (ctx.age && ctx.age !== "____") {
-							frm.set_value("age", parseInt(ctx.age, 10));
-						}
-						if (!frm.doc.full_address && ctx.full_address && ctx.full_address !== "____") {
-							frm.set_value("full_address", ctx.full_address);
-						}
-						if (!frm.doc.reporting_manager && ctx.reporting_manager && ctx.reporting_manager !== "the Board") {
-							frm.set_value("reporting_manager", ctx.reporting_manager);
-						}
-						if (!frm.doc.custom_employee_ctc && ctx.ctc_formatted && ctx.ctc_formatted !== "____") {
-							frm.set_value("custom_employee_ctc", flt(ctx.ctc_formatted.replace(/,/g, "")));
-						}
-						if (!frm.doc.custom_roles__responsibilities && ctx.roles_responsibilities) {
-							frm.set_value("custom_roles__responsibilities", ctx.roles_responsibilities);
-						}
+						frm.set_value("aadhaar_name", frm.doc.employee_name || "");
+						frm.set_value("father_name", (ctx.parent_spouse_name && ctx.parent_spouse_name !== "____") ? ctx.parent_spouse_name : "");
+						frm.set_value("age", (ctx.age && ctx.age !== "____") ? parseInt(ctx.age, 10) : 0);
+						frm.set_value("full_address", (ctx.full_address && ctx.full_address !== "____") ? ctx.full_address : "");
+						frm.set_value("reporting_manager", (ctx.reporting_manager && ctx.reporting_manager !== "the Board") ? ctx.reporting_manager : "");
+						frm.set_value("custom_employee_ctc", (ctx.ctc_formatted && ctx.ctc_formatted !== "____") ? flt(ctx.ctc_formatted.replace(/,/g, "")) : 0);
+						frm.set_value("custom_roles__responsibilities", ctx.roles_responsibilities || "");
 						setup_field_rules(frm);
 						check_missing_fields_alert(frm);
 						render_agreement(frm);
