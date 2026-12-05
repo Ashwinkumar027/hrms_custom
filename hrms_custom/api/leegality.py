@@ -41,7 +41,7 @@ def _get_settings(company):
 def send_for_esign(doc_name):
 	"""Generate Employee Agreement PDF and send to Leegality for Aadhaar OTP eSign."""
 	doc = frappe.get_doc("Employee Agreement", doc_name)
-	settings, auth_token, _ = _get_settings(doc.company)
+	settings, auth_token, _salt = _get_settings(doc.company)
 
 	emp = frappe.db.get_value(
 		"Employee",
@@ -84,6 +84,7 @@ def send_for_esign(doc_name):
 		base_url = (settings.leegality_base_url or "https://app1.leegality.com/api/v3.0").rstrip("/")
 		payload = {
 			"profileId": settings.leegality_profile_id,
+			"redirectUrl": frappe.utils.get_url(f"/desk/employee-agreement/{doc.name}"),
 			"file": {
 				"name": f"Employee_Agreement_{doc.employee}.pdf",
 				"file": pdf_b64,
@@ -99,7 +100,16 @@ def send_for_esign(doc_name):
 			json=payload,
 			timeout=(10, 30),
 		)
-		data = resp.json()
+		try:
+			data = resp.json()
+		except ValueError:
+			frappe.log_error(
+				title=f"Leegality Non-JSON Response: {doc.name}",
+				message=f"URL: {base_url}/sign/request\nHTTP {resp.status_code}\nBody: {resp.text[:2000]}",
+			)
+			frappe.db.set_value("Employee Agreement", doc.name, "esign_status", "Failed")
+			frappe.db.commit()
+			frappe.throw(_("Leegality returned HTTP {0}. Please check Error Log and Base URL/Auth Token.").format(resp.status_code))
 		if resp.status_code != 200 or data.get("status") == 0:
 			frappe.log_error(
 				title=f"Leegality API Error: {doc.name}",
@@ -159,7 +169,7 @@ def webhook():
 			return {"status": "ignored", "reason": "agreement not found"}
 
 		company = frappe.db.get_value("Employee Agreement", ea_name, "company")
-		_, _, private_salt = _get_settings(company)
+		_s, _t, private_salt = _get_settings(company)
 
 		mac = payload.get("mac") or frappe.get_request_header("X-Leegality-Mac")
 		if private_salt and mac:
@@ -194,7 +204,7 @@ def process_leegality_webhook(ea_name):
 		doc = frappe.get_doc("Employee Agreement", ea_name)
 		if doc.docstatus == 1 and doc.esign_status == "Signed":
 			return {"esign_status": "Signed", "idempotent_skip": True}
-		settings, auth_token, _ = _get_settings(doc.company)
+		settings, auth_token, _salt = _get_settings(doc.company)
 		return _sync_document_status(doc, settings, auth_token)
 	except Exception:
 		frappe.log_error(
@@ -227,7 +237,7 @@ def reconcile_pending_esigns():
 	for ea_name in pending:
 		try:
 			doc = frappe.get_doc("Employee Agreement", ea_name)
-			settings, auth_token, _ = _get_settings(doc.company)
+			settings, auth_token, _salt = _get_settings(doc.company)
 			_sync_document_status(doc, settings, auth_token)
 		except Exception:
 			frappe.log_error(
@@ -254,19 +264,34 @@ def _sync_document_status(doc, settings, auth_token):
 
 	if all_signed:
 		file_b64 = res_data.get("file")
-		if file_b64 and not doc.signed_pdf:
+		if not file_b64 and isinstance(res_data.get("files"), list) and res_data["files"]:
+			first_f = res_data["files"][0]
+			file_b64 = first_f.get("file") if isinstance(first_f, dict) else first_f
+
+		pdf_content = base64.b64decode(file_b64) if file_b64 else None
+		if not pdf_content and res_data.get("fileUrl"):
+			pdf_resp = session.get(res_data["fileUrl"], timeout=(10, 30))
+			if pdf_resp.status_code == 200:
+				pdf_content = pdf_resp.content
+
+		if pdf_content and not doc.signed_pdf:
 			file_doc = frappe.get_doc(
 				{
 					"doctype": "File",
 					"file_name": f"Signed_Employee_Agreement_{doc.employee}.pdf",
 					"attached_to_doctype": "Employee Agreement",
 					"attached_to_name": doc.name,
-					"content": base64.b64decode(file_b64),
+					"content": pdf_content,
 					"is_private": 1,
 				}
 			)
 			file_doc.insert(ignore_permissions=True)
 			doc.signed_pdf = file_doc.file_url
+		elif not pdf_content and not doc.signed_pdf:
+			frappe.log_error(
+				title=f"Leegality Signed PDF Missing: {doc.name}",
+				message=f"Keys in res_data: {list(res_data.keys())}",
+			)
 
 		doc.esign_status = "Signed"
 		doc.flags.ignore_permissions = True
