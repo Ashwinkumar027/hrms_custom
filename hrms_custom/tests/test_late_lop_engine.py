@@ -1036,3 +1036,21 @@ class TestLateLopEngine(IntegrationTestCase):
         self.assertEqual(sixth.leave_type, "Loss of Pay")
         self.assertEqual(sixth.custom_late_lop_applied, 1)
         self.assertEqual(sixth.custom_late_grace_used, 0)
+
+    def test_B7_rejudge_cycle_report_lwp_case_insensitive(self):
+        from unittest.mock import patch
+
+        self._make_attendance("2026-11-02", in_time_hms=self._in_time_with_offset("2026-11-02", 40, 0))
+        real_get_all = frappe.get_all
+
+        def fake_get_all(doctype, *args, **kwargs):
+            if doctype == "Leave Type":
+                return ["Loss Of Pay"]
+            return real_get_all(doctype, *args, **kwargs)
+
+        with patch("frappe.get_all", side_effect=fake_get_all):
+            rep = rejudge_cycle_report(CYCLE_START, CYCLE_END, apply=False)
+
+        emp_rows = [e for e in rep["employees"] if e["employee"] == self.emp]
+        self.assertEqual(len(emp_rows), 1)
+        self.assertEqual(emp_rows[0]["new_lop_half_days"], 0.5)

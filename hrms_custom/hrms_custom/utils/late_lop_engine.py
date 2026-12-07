@@ -287,9 +287,11 @@ def rejudge_cycle_report(cycle_start="2026-10-26", cycle_end="2026-11-25", apply
             fields=["name", "employee_name", "status", "relieving_date"],
         )
     }
-    lwp_types = set(
-        frappe.get_all("Leave Type", filters={"is_lwp": 1}, pluck="name") or [LOP_LEAVE_TYPE]
-    )
+    lwp_types = {
+        lt.lower()
+        for lt in (frappe.get_all("Leave Type", filters={"is_lwp": 1}, pluck="name") or [LOP_LEAVE_TYPE])
+        if lt
+    }
 
     employees_out = []
     total_changed = 0
@@ -308,12 +310,12 @@ def rejudge_cycle_report(cycle_start="2026-10-26", cycle_end="2026-11-25", apply
         old_lop_half_days = 0.5 * sum(
             1
             for r in non_leave_rows
-            if r["old_status"] == "Half Day" and r["old_leave_type"] in lwp_types
+            if r["old_status"] == "Half Day" and (r["old_leave_type"] or "").lower() in lwp_types
         )
         new_lop_half_days = 0.5 * sum(
             1
             for r in non_leave_rows
-            if r["new_status"] == "Half Day" and r["new_leave_type"] in lwp_types
+            if r["new_status"] == "Half Day" and (r["new_leave_type"] or "").lower() in lwp_types
         )
         delta_lop_half_days = new_lop_half_days - old_lop_half_days
 
