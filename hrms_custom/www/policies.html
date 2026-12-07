@@ -177,11 +177,10 @@
 		color: #2563eb;
 	}
   @media (max-width: 768px) {
-    .policy-shell, .container { padding-left: 10px !important; padding-right: 10px !important; }
-    .policy-header, .ack-bar { flex-direction: column !important; align-items: flex-start !important; gap: 10px !important; padding: 14px !important; }
-    .policy-header h1, .policy-header h2 { font-size: 1.15rem !important; }
-    .pdf-frame-wrap iframe, iframe { height: 60vh !important; min-height: 360px !important; }
-    .btn-ack, button[type="submit"] { width: 100% !important; min-height: 44px !important; }
+    .policy-shell, .container { padding-left: 8px !important; padding-right: 8px !important; }
+    .policy-header-card, .ack-card { flex-direction: column !important; align-items: stretch !important; gap: 10px !important; padding: 14px !important; }
+    .pdf-frame-card iframe, iframe { height: 62vh !important; min-height: 360px !important; width: 100% !important; }
+    .ack-card button, .btn-ack, button[type="submit"] { width: 100% !important; min-height: 44px !important; }
   }
 </style>
 
@@ -211,7 +210,7 @@
 		</div>
 
 		<div class="pdf-frame-card">
-			<iframe src="{{ selected_policy.policy_pdf }}#toolbar=0&navpanes=0"></iframe>
+			<iframe src="{{ selected_policy.policy_pdf }}#toolbar=0&navpanes=0&view=FitH"></iframe>
 			<div style="text-align:right; padding: 8px 12px; background:#f8fafc; border-top:1px solid #e2e8f0;">
 				<a href="{{ selected_policy.policy_pdf }}" target="_blank" style="font-size:13px; font-weight:600; color:#2563eb; text-decoration:none;">Open / Download PDF ↗</a>
 			</div>
