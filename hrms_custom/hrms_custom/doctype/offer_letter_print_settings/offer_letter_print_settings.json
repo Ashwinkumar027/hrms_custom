@@ -34,7 +34,9 @@
   "leegality_private_salt",
   "leegality_profile_id",
   "signatory_email",
-  "signatory_phone"
+  "signatory_phone",
+  "po_pdf_top_margin_mm",
+  "po_pdf_bottom_margin_mm"
  ],
  "fields": [
   {
@@ -206,6 +208,18 @@
    "fieldname": "signatory_phone",
    "fieldtype": "Data",
    "label": "Signatory Phone (for Dual eSign)"
+  },
+  {
+   "fieldname": "po_pdf_top_margin_mm",
+   "fieldtype": "Int",
+   "label": "PO PDF Top Margin (mm)",
+   "description": "Optional override for PO PDF letterhead top margin in mm (e.g., 56)"
+  },
+  {
+   "fieldname": "po_pdf_bottom_margin_mm",
+   "fieldtype": "Int",
+   "label": "PO PDF Bottom Margin (mm)",
+   "description": "Optional override for PO PDF letterhead bottom margin in mm (e.g., 30)"
   }
  ],
  "grid_page_length": 50,
