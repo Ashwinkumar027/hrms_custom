@@ -564,10 +564,11 @@ function build_corona_agreement_html(frm, ctx) {
 		<p style="font-weight:bold; margin:14px 0 6px 0;">9. TERMINATION OF EMPLOYMENT</p>
 		<p>9.1. The Company may terminate the Employee's employment by providing notice or salary in lieu thereof in accordance with the Employee's appointment letter and applicable law.</p>
 		<p>9.2. The Employee may resign by providing the applicable notice stipulated in the appointment letter or employment terms, subject to applicable law.</p>
-		<p>9.3. The Company may initiate termination proceedings for misconduct, fraud, dishonesty, material breach of contractual obligations or other grounds warranting disciplinary action, in accordance with applicable law and due process requirements.</p>
-		<p>9.4. Upon cessation of employment, the Employee shall complete all exit formalities, return Company property, hand over pending work and discontinue representing himself/herself as an employee or authorised representative of the Company.</p>
-		<p>9.5. The Company shall settle all salary, statutory dues and other amounts payable to the Employee in accordance with applicable law.</p>
-		<p>9.6. Cessation of employment shall not affect obligations relating to confidentiality, intellectual property, data protection, non-disclosure and return of Company property, which shall survive in accordance with their respective terms.</p>
+		<p>9.3. Either Party may terminate this Agreement by giving the other Party thirty (30) days’ prior written notice. In the event either Party wishes to terminate this Agreement without serving the entire notice period, the Party terminating the Agreement shall be liable to pay the other Party an amount equivalent to the remuneration payable for the unserved portion of the notice period, in lieu of such notice.</p>
+		<p>9.4. The Company may initiate termination proceedings for misconduct, fraud, dishonesty, material breach of contractual obligations or other grounds warranting disciplinary action, in accordance with applicable law and due process requirements.</p>
+		<p>9.5. Upon cessation of employment, the Employee shall complete all exit formalities, return Company property, hand over pending work and discontinue representing himself/herself as an employee or authorised representative of the Company.</p>
+		<p>9.6. The Company shall settle all salary, statutory dues and other amounts payable to the Employee in accordance with applicable law.</p>
+		<p>9.7. Cessation of employment shall not affect obligations relating to confidentiality, intellectual property, data protection, non-disclosure and return of Company property, which shall survive in accordance with their respective terms.</p>
 
 		<p style="font-weight:bold; margin:14px 0 6px 0;">10. BREACH AND REMEDIES</p>
 		<p>10.1. The Employee acknowledges that breach of this Agreement may cause financial, commercial or reputational harm to the Company.</p>
