@@ -502,7 +502,6 @@ function build_corona_agreement_html(frm, ctx) {
 		<div style="text-align:center; padding-bottom:10px; border-bottom:1px solid #222; margin-bottom:14px;">
 			${logo ? `<img src="${logo}" style="max-height:50px; width:auto; margin-bottom:4px;" /><br>` : ""}
 			<div style="font-size:15px; font-weight:bold; letter-spacing:0.5px;">CORONA CREATIVE SOLUTIONS PRIVATE LIMITED</div>
-			${company_address !== "____" ? `<div style="font-size:11.5px; color:#333; margin-top:2px;">${company_address}</div>` : ""}
 		</div>
 
 		<h3 style="text-align:center; font-size:15px; font-weight:bold; margin:0 0 14px 0; text-transform:uppercase;">EMPLOYMENT AGREEMENT AND EMPLOYEE UNDERTAKING</h3>
