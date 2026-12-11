@@ -108,12 +108,12 @@ def _process_employee(emp, period_start, period_end):
         if minutes_late is None:
             continue
 
-        if minutes_late <= shift_cfg.grace_period:
+        if minutes_late < shift_cfg.grace_period:
             # Defensive guard — should not normally occur since native HRMS
             # only sets late_entry=1 when minutes_late > grace_period.
             continue
 
-        if minutes_late > shift_cfg.grace_time_limit:
+        if minutes_late >= shift_cfg.grace_time_limit:
             _mark_half_day_lop(att.name, att.attendance_date, emp.employee_name)
             created += 1
             continue

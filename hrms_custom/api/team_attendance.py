@@ -264,7 +264,7 @@ def get_team_attendance_status(date=None):
             )
             grace_cutoff_dt = shift_start_dt + timedelta(minutes=cint(grace_mins))
 
-            if checkin_time <= grace_cutoff_dt:
+            if checkin_time < grace_cutoff_dt:
                 result_employees.append({
                     "employee": emp_id,
                     "employee_name": emp.employee_name,
@@ -309,7 +309,7 @@ def get_team_attendance_status(date=None):
             grace_cutoff_dt = expected_start_dt + timedelta(minutes=cint(grace_mins))
 
             checkin_time_str = _format_time_str(checkin_dt)
-            if checkin_dt <= grace_cutoff_dt:
+            if checkin_dt < grace_cutoff_dt:
                 result_employees.append({
                     "employee": emp_id,
                     "employee_name": emp.employee_name,

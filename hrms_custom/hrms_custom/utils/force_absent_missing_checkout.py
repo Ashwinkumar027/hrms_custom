@@ -1,6 +1,6 @@
 import time
 import frappe
-from frappe.utils import getdate, nowdate
+from frappe.utils import add_days, getdate, nowdate
 
 from hrms_custom.hrms_custom.utils.attendance_request_guard import (
     has_full_day_request,
@@ -9,16 +9,23 @@ from hrms_custom.hrms_custom.utils.attendance_request_guard import (
 
 LOG_PREFIX = "[ForceAbsentMissingCheckout]"
 ABSENT_REASON = "Missing final checkout (auto-closed by scheduler)"
+DEFAULT_LOOKBACK_DAYS = 45
 
 
-def execute():
+def execute(since_date=None):
     today = getdate(nowdate())
+    lower_bound = getdate(since_date) if since_date else add_days(today, -DEFAULT_LOOKBACK_DAYS)
+    yesterday = add_days(today, -1)
+
+    if lower_bound > yesterday:
+        _log("No candidates found (lower_bound > yesterday).")
+        return
 
     candidates = frappe.get_all(
         "Attendance",
         filters={
             "docstatus": 1,
-            "attendance_date": ["<", today],
+            "attendance_date": ["between", [lower_bound, yesterday]],
             "status": ["in", ["Present", "Half Day"]],
             "custom_absent_due_to_missing_checkout": ["!=", 1],
         },

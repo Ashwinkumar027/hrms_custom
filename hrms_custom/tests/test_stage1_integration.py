@@ -311,6 +311,8 @@ class TestStage1Integration(IntegrationTestCase):
             "from_date": DATE_I1,
             "to_date": DATE_I1,
             "reason": "Regularization",
+            "custom_from_time": "09:00:00",
+            "custom_to_time": "18:00:00",
             "explanation": "I1 real regularization flow",
         }).insert(ignore_permissions=True)
         req.submit()
@@ -365,6 +367,8 @@ class TestStage1Integration(IntegrationTestCase):
             "from_date": DATE_I2_A,
             "to_date": DATE_I2_A,
             "reason": "Regularization",
+            "custom_from_time": "09:00:00",
+            "custom_to_time": "18:00:00",
             "explanation": "I2 real leave guard check",
         })
         req1.flags.ignore_permissions = True
@@ -413,6 +417,8 @@ class TestStage1Integration(IntegrationTestCase):
             "from_date": DATE_I2_B,
             "to_date": DATE_I2_B,
             "reason": "Regularization",
+            "custom_from_time": "09:00:00",
+            "custom_to_time": "18:00:00",
             "explanation": "I2 FORCED stock attendance_request link variant",
         })
         req2.flags.ignore_permissions = True
@@ -446,6 +452,8 @@ class TestStage1Integration(IntegrationTestCase):
             "from_date": DATE_I3,
             "to_date": DATE_I3,
             "reason": "Regularization",
+            "custom_from_time": "09:00:00",
+            "custom_to_time": "18:00:00",
             "explanation": "I3 no existing row",
         }).insert(ignore_permissions=True)
         req.submit()
@@ -489,6 +497,8 @@ class TestStage1Integration(IntegrationTestCase):
             "from_date": DATE_I4,
             "to_date": DATE_I4,
             "reason": "Regularization",
+            "custom_from_time": "09:00:00",
+            "custom_to_time": "18:00:00",
             "explanation": "I4 ignore_linked_doctypes check",
         }).insert(ignore_permissions=True)
         req.submit()
@@ -628,6 +638,8 @@ class TestStage1Integration(IntegrationTestCase):
             "from_date": DATE_C1,
             "to_date": DATE_C1,
             "reason": "Regularization",
+            "custom_from_time": "09:00:00",
+            "custom_to_time": "18:00:00",
             "explanation": "C1 missing checkout regularize then cancel",
         }).insert(ignore_permissions=True)
         req.submit()
@@ -677,6 +689,8 @@ class TestStage1Integration(IntegrationTestCase):
             "from_date": DATE_C2,
             "to_date": DATE_C2,
             "reason": "Regularization",
+            "custom_from_time": "09:00:00",
+            "custom_to_time": "18:00:00",
             "explanation": "C2 non-flagged half day",
         }).insert(ignore_permissions=True)
         req.submit()

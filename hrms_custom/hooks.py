@@ -231,6 +231,9 @@ scheduler_events = {
             "hrms_custom.hrms_custom.utils.missing_attendance_email.send_missing_attendance_emails_for_yesterday",
             "hrms_custom.employee_tree.repair_if_broken"
         ],
+        "40 2 * * *": [
+            "hrms_custom.hrms_custom.utils.grace_lop_email.send_grace_lop_emails_for_yesterday"
+        ],
         "0 3 * * *": [
             "hrms_custom.hrms_custom.utils.lop_summary_email.send_lop_summary_emails"
         ]

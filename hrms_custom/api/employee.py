@@ -1045,7 +1045,10 @@ def get_doctype_fields(doctype: str) -> list[dict]:
         from hrms_custom.api.attendance import get_allocated_reasons
         allocated = get_allocated_reasons(as_dict=True)
         for field in out:
-            if field.get("fieldname") == "reason":
+            if field.get("fieldname") in ("custom_from_time", "custom_to_time"):
+                # FormField.vue has no native 'Time' widget; expose as 'Data' so PWA renders an <input>
+                field["fieldtype"] = "Data"
+            elif field.get("fieldname") == "reason":
                 field["fieldtype"] = "Link"
                 field["options"] = "Attendance Reason"
                 if allocated:
@@ -1055,7 +1058,6 @@ def get_doctype_fields(doctype: str) -> list[dict]:
                     field["documentList"] = []
                     field["read_only"] = 1
                     field["error_message"] = frappe._("No attendance reasons allocated to you — contact HR")
-                break
 
     return out
 

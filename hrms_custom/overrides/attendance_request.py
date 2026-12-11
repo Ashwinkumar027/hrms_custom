@@ -27,6 +27,7 @@ class CustomAttendanceRequest(AttendanceRequest):
             self._validate_no_duplicate_permission()
         else:
             self._resolve_shift()
+            self._validate_and_compute_from_to_time()
             super().validate()
 
         self._validate_limit_at_apply()
@@ -248,6 +249,132 @@ class CustomAttendanceRequest(AttendanceRequest):
             message=message,
         )
 
+    def _requires_from_to_time(self):
+        if self._is_permission():
+            return False
+        reason_type = _get_reason_type_doc(self)
+        if self.reason in ("Regularization", "On Duty"):
+            return True
+        if reason_type and reason_type.name in ("Missed Attendance", "On Duty"):
+            return True
+        return False
+
+    def _compute_from_to_window(self):
+        if not self._requires_from_to_time():
+            return None, None, None
+        from_time = self.get("custom_from_time")
+        to_time = self.get("custom_to_time")
+        if not from_time or not to_time:
+            frappe.throw(
+                _("From Time and To Time are required for {0} requests.").format(self.reason)
+            )
+        from_dt = get_datetime(f"{self.from_date} {from_time}")
+        to_dt = get_datetime(f"{self.from_date} {to_time}")
+        shift_doc = _get_shift_doc(self.employee, self.from_date)
+        if to_dt <= from_dt:
+            shift_start = get_datetime(f"{self.from_date} {shift_doc.start_time}")
+            shift_end = get_datetime(f"{self.from_date} {shift_doc.end_time}")
+            if shift_end <= shift_start:
+                to_dt = to_dt + timedelta(days=1)
+            else:
+                frappe.throw(
+                    _("To Time must be after From Time for shift {0}.").format(shift_doc.name)
+                )
+        hours = flt((to_dt - from_dt).total_seconds() / 3600.0, 2)
+        return from_dt, to_dt, hours
+
+    def _is_on_duty(self):
+        reason_type = _get_reason_type_doc(self)
+        return self.reason == "On Duty" or (bool(reason_type) and reason_type.name == "On Duty")
+
+    def _get_shift_actual_window(self, shift_doc):
+        att_date = getdate(self.from_date)
+        s_start = get_datetime(f"{att_date} {shift_doc.start_time}")
+        s_end = get_datetime(f"{att_date} {shift_doc.end_time}")
+        if s_end <= s_start:
+            s_end = s_end + timedelta(days=1)
+        before_mins = frappe.utils.cint(shift_doc.begin_check_in_before_shift_start_time)
+        after_mins = frappe.utils.cint(shift_doc.allow_check_out_after_shift_end_time)
+        return (
+            s_start - timedelta(minutes=before_mins),
+            s_end + timedelta(minutes=after_mins),
+        )
+
+    def _get_paired_punch_intervals(self, window_start, window_end):
+        rows = frappe.get_all(
+            "Employee Checkin",
+            filters={
+                "employee": self.employee,
+                "time": ["between", [window_start, window_end]],
+            },
+            fields=["log_type", "time", "custom_auto_closed"],
+            order_by="time asc, creation asc",
+        )
+        intervals = []
+        open_in = None
+        for r in rows:
+            if frappe.utils.cint(r.custom_auto_closed):
+                continue
+            t = get_datetime(r.time)
+            if r.log_type == "IN":
+                if open_in is None:
+                    open_in = t
+            elif r.log_type == "OUT" and open_in is not None:
+                if t > open_in:
+                    intervals.append((open_in, t))
+                open_in = None
+        return intervals
+
+    @staticmethod
+    def _merge_intervals_hours(intervals):
+        if not intervals:
+            return 0.0
+        sorted_iv = sorted(intervals, key=lambda x: x[0])
+        merged = [sorted_iv[0]]
+        for start, end in sorted_iv[1:]:
+            prev_s, prev_e = merged[-1]
+            if start <= prev_e:
+                merged[-1] = (prev_s, max(prev_e, end))
+            else:
+                merged.append((start, end))
+        total_sec = sum((e - s).total_seconds() for s, e in merged if e > s)
+        return flt(total_sec / 3600.0, 2)
+
+    def _validate_and_compute_from_to_time(self):
+        if not self._requires_from_to_time():
+            return
+        from_dt, to_dt, hours = self._compute_from_to_window()
+        shift_doc = _get_shift_doc(self.employee, self.from_date)
+
+        effective_hours = hours
+        has_open_punch_only = False
+        if self._is_on_duty():
+            w_start, w_end = self._get_shift_actual_window(shift_doc)
+            punch_intervals = self._get_paired_punch_intervals(w_start, w_end)
+            if punch_intervals:
+                effective_hours = self._merge_intervals_hours([(from_dt, to_dt)] + punch_intervals)
+            elif getdate(self.from_date) >= getdate(frappe.utils.today()):
+                has_open_punch_only = True
+
+        self._effective_working_hours = effective_hours
+
+        absent_thresh = flt(shift_doc.working_hours_threshold_for_absent)
+        half_day_thresh = flt(shift_doc.working_hours_threshold_for_half_day)
+
+        if not has_open_punch_only and absent_thresh > 0 and effective_hours < absent_thresh:
+            frappe.throw(
+                _(
+                    "Requested working hours ({0}h) are below the absent threshold ({1}h) for shift {2}."
+                ).format(effective_hours, absent_thresh, shift_doc.name)
+            )
+
+        if half_day_thresh > 0 and effective_hours < half_day_thresh:
+            self.half_day = 1
+            self.half_day_date = self.from_date
+        else:
+            self.half_day = 0
+            self.half_day_date = None
+
     def _resolve_shift(self):
         """Shift is hidden on the employee PWA, so it's never set from that
         form. Resolve it server-side from the employee's active Shift
@@ -352,23 +479,36 @@ class CustomAttendanceRequest(AttendanceRequest):
 
     def _smart_create_or_regularize_attendance(self):
         """
-        For 'Creates Attendance' type reasons (e.g. Regularization):
+        For 'Creates Attendance' type reasons (e.g. Regularization, On Duty, Work From Home):
           - If an Absent or Half Day record already exists for a date (and is
-            not linked to a Leave Application or marked as this request's
-            half_day_date) → update it to Present (or Work From Home).
-          - If no record exists yet (future / unprocessed date) → let parent
-            create a fresh Present record via super().on_submit().
-
-        This prevents the duplicate-attendance crash that occurs when Auto
-        Attendance has already run and marked the employee Absent or Half Day
-        before the request is approved.
+            not linked to a Leave Application) -> update it to Present / Work From Home / Half Day
+            based on From Time / To Time and Shift Type thresholds, preserving existing punches.
+          - If no record exists yet (future / unprocessed date) -> let parent
+            create a fresh record via super().on_submit(), then sync links & times.
         """
         current = getdate(self.from_date)
         end = getdate(self.to_date)
         attendance_meta = frappe.get_meta("Attendance")
         has_unprocessed_dates = False
+        from_dt, to_dt, hours = self._compute_from_to_window()
+        if self._is_on_duty() and hours is not None:
+            shift_doc = _get_shift_doc(self.employee, self.from_date)
+            w_start, w_end = self._get_shift_actual_window(shift_doc)
+            punch_intervals = self._get_paired_punch_intervals(w_start, w_end)
+            if punch_intervals:
+                hours = self._merge_intervals_hours([(from_dt, to_dt)] + punch_intervals)
 
         while current <= end:
+            is_half_day_date = bool(self.get("half_day")) and (
+                not self.get("half_day_date") or getdate(self.half_day_date) == current
+            )
+            if is_half_day_date:
+                new_status = "Half Day"
+            elif self.reason == "Work From Home":
+                new_status = "Work From Home"
+            else:
+                new_status = "Present"
+
             existing = frappe.db.get_value(
                 "Attendance",
                 {
@@ -376,23 +516,34 @@ class CustomAttendanceRequest(AttendanceRequest):
                     "attendance_date": current,
                     "docstatus": ["!=", 2],
                 },
-                ["name", "status", "leave_application"],
+                ["name", "status", "leave_application", "in_time", "out_time", "custom_late_lop_applied"],
                 as_dict=True,
             )
 
             if existing:
-                is_half_day_date = (
-                    bool(self.get("half_day"))
-                    and self.get("half_day_date")
-                    and getdate(self.half_day_date) == current
-                )
-                if (
-                    existing.status in ("Absent", "Half Day")
-                    and not existing.leave_application
-                    and not is_half_day_date
-                ):
-                    new_status = "Work From Home" if self.reason == "Work From Home" else "Present"
-                    update = {"status": new_status, "leave_type": None}
+                if existing.status in ("Absent", "Half Day") and not existing.leave_application:
+                    update = {"status": new_status}
+                    if new_status == "Half Day":
+                        update["half_day_status"] = "Absent"
+                        update["leave_type"] = "Loss of Pay"
+                    else:
+                        update["leave_type"] = None
+                        if frappe.utils.cint(existing.get("custom_late_lop_applied")):
+                            update["half_day_status"] = None
+
+                    for flag_field, reset_val in (
+                        ("custom_late_lop_applied", 0),
+                        ("custom_late_grace_used", 0),
+                    ):
+                        if attendance_meta.has_field(flag_field):
+                            update[flag_field] = reset_val
+
+                    if hours is not None:
+                        update["working_hours"] = hours
+                    if from_dt and not existing.in_time:
+                        update["in_time"] = from_dt
+                    if to_dt and not existing.out_time:
+                        update["out_time"] = to_dt
 
                     if attendance_meta.has_field("custom_attendance_request"):
                         update["custom_attendance_request"] = self.name
@@ -419,21 +570,31 @@ class CustomAttendanceRequest(AttendanceRequest):
                         indicator="green",
                         title=_("Attendance Regularized"),
                     )
-                # If already Present / On Leave / linked to Leave Application / half_day_date → leave untouched.
-
-
             else:
-                # No record for this date yet; parent will create it.
                 has_unprocessed_dates = True
 
             current += timedelta(days=1)
 
-
         if has_unprocessed_dates:
-            # super().on_submit() loops the full date range internally.
-            # It will only encounter dates that have no existing record
-            # because we already handled all Absent onesabove.
             super().on_submit()
+            created_rows = frappe.get_all(
+                "Attendance",
+                filters={"employee": self.employee, "attendance_request": self.name, "docstatus": 1},
+                fields=["name", "status", "in_time", "out_time"],
+            )
+            for row in created_rows:
+                sync_update = {}
+                if row.status == "Half Day":
+                    sync_update["half_day_status"] = "Absent"
+                    sync_update["leave_type"] = "Loss of Pay"
+                if hours is not None:
+                    sync_update["working_hours"] = hours
+                if from_dt and not row.in_time:
+                    sync_update["in_time"] = from_dt
+                if to_dt and not row.out_time:
+                    sync_update["out_time"] = to_dt
+                if sync_update:
+                    frappe.db.set_value("Attendance", row.name, sync_update, update_modified=True)
 
 
     def _smart_cancel_attendance(self):
@@ -459,6 +620,14 @@ class CustomAttendanceRequest(AttendanceRequest):
             fields.append("custom_absent_due_to_missing_checkout")
 
         while current <= end:
+            is_half_day_date = bool(self.get("half_day")) and (
+                not self.get("half_day_date") or getdate(self.half_day_date) == current
+            )
+            if is_half_day_date:
+                expected_status = "Half Day"
+            else:
+                expected_status = "Work From Home" if self.reason == "Work From Home" else "Present"
+
             filters = {
                 "employee": self.employee,
                 "attendance_date": current,
@@ -482,10 +651,12 @@ class CustomAttendanceRequest(AttendanceRequest):
                         update["status"] = "Half Day"
                         update["half_day_status"] = "Absent"
                         update["leave_type"] = "Loss of Pay"
-                    elif existing.half_day_status == "Absent":
+                    elif existing.half_day_status == "Absent" and expected_status != "Half Day":
                         update["status"] = "Half Day"
                     else:
                         update["status"] = "Absent"
+                        update["half_day_status"] = None
+                        update["leave_type"] = None
 
                 if attendance_meta.has_field("custom_attendance_request"):
                     update["custom_attendance_request"] = None
@@ -544,6 +715,8 @@ class CustomAttendanceRequest(AttendanceRequest):
 
         if attendance_meta.has_field("custom_attendance_request"):
             update["custom_attendance_request"] = self.name
+        if attendance_meta.has_field("attendance_request"):
+            update["attendance_request"] = self.name
 
         if attendance_meta.has_field("custom_permission_request"):
             update["custom_permission_request"] = self.name
@@ -1065,3 +1238,30 @@ def get_permission_details(employee, permission_date, permission_type):
         "shift_end": shift_end.strftime("%H:%M:%S"),
         "message": message,
     }
+
+
+@frappe.whitelist()
+def get_attendance_request_checkins(employee, from_date, to_date=None):
+    """Return all Employee Checkin punches for (employee, from_date..to_date) in chronological order."""
+    if not employee or not from_date:
+        return []
+    end_date = to_date or from_date
+    rows = frappe.get_all(
+        "Employee Checkin",
+        filters={
+            "employee": employee,
+            "time": ["between", [f"{from_date} 00:00:00", f"{end_date} 23:59:59"]],
+        },
+        fields=["name", "log_type", "time", "custom_auto_closed", "device_id"],
+        order_by="time asc, creation asc",
+    )
+    return [
+        {
+            "name": r.name,
+            "log_type": r.log_type,
+            "time": get_datetime_str(r.time),
+            "custom_auto_closed": frappe.utils.cint(r.custom_auto_closed),
+            "device_id": r.device_id,
+        }
+        for r in rows
+    ]

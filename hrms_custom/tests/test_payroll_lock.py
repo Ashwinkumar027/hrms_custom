@@ -835,6 +835,8 @@ class TestPayrollLock(IntegrationTestCase):
                 "from_date": "2026-10-08",
                 "to_date": "2026-10-08",
                 "reason": "Regularization",
+                "custom_from_time": "09:00:00",
+                "custom_to_time": "18:00:00",
                 "company": TEST_COMPANY,
             })
             ar.insert(ignore_permissions=True)

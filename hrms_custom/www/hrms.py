@@ -672,6 +672,33 @@ ATTENDANCE_APPROVAL_GATE_JS = """
 			});
 	}
 
+	function fetchEmployeeCodeIfNeeded(docname) {
+		if (docname in employeeCodeByName) return;
+		if (pendingEmployeeUserFetch["req:" + docname]) return;
+		pendingEmployeeUserFetch["req:" + docname] = true;
+
+		originalFetch("/api/method/frappe.client.get_value", {
+			method: "POST",
+			headers: { "Content-Type": "application/json; charset=utf-8" },
+			body: JSON.stringify({
+				doctype: "Attendance Request",
+				fieldname: "employee",
+				filters: docname,
+			}),
+		})
+			.then(function (r) {
+				return r.json();
+			})
+			.then(function (data) {
+				var value = data && data.message && data.message.employee;
+				employeeCodeByName[docname] = value || "";
+				scheduleScan();
+			})
+			.catch(function () {
+				delete pendingEmployeeUserFetch["req:" + docname];
+			});
+	}
+
 	function findApprovalButtonsContainer() {
 		var buttons = document.querySelectorAll("button");
 		for (var i = 0; i < buttons.length; i++) {
@@ -682,27 +709,40 @@ ATTENDANCE_APPROVAL_GATE_JS = """
 	}
 
 	function applyApprovalGate() {
-		if (currentDoc.doctype !== "Attendance Request" || !currentDoc.docname) return;
-
 		var container = findApprovalButtonsContainer();
 		if (!container) return;
+
+		if (currentDoc.doctype !== "Attendance Request" || !currentDoc.docname) {
+			if (currentDoc.doctype && currentDoc.doctype !== "Leave Application") {
+				container.style.display = "";
+			}
+			return;
+		}
 
 		var docname = currentDoc.docname;
 
 		var submitAllowed = submitPermissionByName[docname];
-		if (submitAllowed === undefined) return; // not yet known -- fail open
+		if (submitAllowed === undefined) {
+			container.style.display = "";
+			return;
+		}
 		if (!submitAllowed) {
 			container.style.display = "none";
 			return;
 		}
 
 		var employeeCode = employeeCodeByName[docname];
-		if (employeeCode === undefined) return; // not yet known -- fail open
+		if (employeeCode === undefined) {
+			fetchEmployeeCodeIfNeeded(docname);
+			container.style.display = "";
+			return;
+		}
 
 		var employeeUser = employeeUserByCode[employeeCode];
 		if (employeeUser === undefined) {
 			fetchEmployeeUserIfNeeded(employeeCode);
-			return; // fail open while resolving
+			container.style.display = "";
+			return;
 		}
 
 		var sessionUser = getSessionUser();
@@ -1054,7 +1094,7 @@ CANCEL_PENDING_LEAVE_JS = r"""
 OPTIONAL_LEAVE_PWA_JS = r"""
 <script>
 (function () {
-	var optionalLeaveTypes = JSON.parse('{{ optional_leave_types_json }}');
+	var optionalLeaveTypes = {{ optional_leave_types_json }};
 
 	function findHalfDayContainer() {
 		var elements = document.querySelectorAll("span, label, div");
@@ -1117,6 +1157,174 @@ OPTIONAL_LEAVE_PWA_JS = r"""
 </script>
 """
 
+ATTENDANCE_CHECKINS_PWA_JS = """
+<script>
+(function () {
+	var punchesByKey = {};
+	var pendingByKey = {};
+	var activeReq = null;
+
+	function parseJsonBody(init) {
+		try {
+			return init && init.body ? JSON.parse(init.body) : null;
+		} catch (e) {
+			return null;
+		}
+	}
+
+	var originalFetch = window.fetch;
+	window.fetch = function (input, init) {
+		var url = typeof input === "string" ? input : (input && input.url) || "";
+		return originalFetch.apply(this, arguments).then(function (response) {
+			if (response.ok && url === "/api/method/frappe.client.get") {
+				response
+					.clone()
+					.json()
+					.then(function (data) {
+						var doc = data && data.message;
+						if (doc && doc.doctype === "Attendance Request" && doc.employee && doc.from_date) {
+							activeReq = {
+								name: doc.name,
+								employee: doc.employee,
+								from_date: doc.from_date,
+								to_date: doc.to_date || doc.from_date,
+							};
+							fetchPunchesIfNeeded(activeReq);
+							scheduleRender();
+						}
+					})
+					.catch(function () {});
+			}
+			return response;
+		});
+	};
+
+	function getKey(req) {
+		return req.employee + "|" + req.from_date + "|" + req.to_date;
+	}
+
+	function fetchPunchesIfNeeded(req) {
+		var key = getKey(req);
+		if (key in punchesByKey || pendingByKey[key]) return;
+		pendingByKey[key] = true;
+
+		originalFetch("/api/method/hrms_custom.overrides.attendance_request.get_attendance_request_checkins", {
+			method: "POST",
+			headers: { "Content-Type": "application/json; charset=utf-8" },
+			body: JSON.stringify({
+				employee: req.employee,
+				from_date: req.from_date,
+				to_date: req.to_date,
+			}),
+		})
+			.then(function (r) {
+				return r.json();
+			})
+			.then(function (data) {
+				punchesByKey[key] = (data && data.message) || [];
+				scheduleRender();
+			})
+			.catch(function () {
+				delete pendingByKey[key];
+			});
+	}
+
+	function escapeHtml(str) {
+		var div = document.createElement("div");
+		div.textContent = str || "";
+		return div.innerHTML;
+	}
+
+	function renderPunchesBanner() {
+		if (!activeReq) return;
+		var key = getKey(activeReq);
+		if (!(key in punchesByKey)) return;
+
+		var isArqPage = window.location.pathname.indexOf("/hrms/attendance-request") !== -1;
+		var sheet = document.querySelector("ion-modal .ion-page, .ion-page");
+		var targetParent = null;
+		if (isArqPage) {
+			targetParent = document.querySelector("ion-content form, ion-content .p-4");
+		} else {
+			var modal = document.querySelector("ion-modal");
+			if (modal && modal.textContent && modal.textContent.indexOf(activeReq.name) !== -1) {
+				targetParent = modal.querySelector(".overflow-y-auto, .p-4, .flex-col");
+			}
+		}
+		if (!targetParent) return;
+
+		var existing = targetParent.querySelector("#aionion-arq-punches");
+		if (existing && existing.getAttribute("data-key") === key) return;
+		if (existing) existing.remove();
+
+		var punches = punchesByKey[key];
+		var box = document.createElement("div");
+		box.id = "aionion-arq-punches";
+		box.setAttribute("data-key", key);
+		box.style.cssText = "margin:8px 0;padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12px;color:#1e293b;";
+
+		if (!punches.length) {
+			box.innerHTML = "<strong>Recorded Punches (" + escapeHtml(activeReq.from_date) + "):</strong> None";
+		} else {
+			var items = punches
+				.map(function (p) {
+					var t = (p.time || "").split(" ")[1] || p.time;
+					var tag = p.custom_auto_closed ? " <span style='color:#b45309;font-weight:600;'>(Auto-closed)</span>" : "";
+					return "<div><b>" + escapeHtml(p.log_type) + "</b>: " + escapeHtml(t) + tag + "</div>";
+				})
+				.join("");
+			box.innerHTML = "<div style='font-weight:600;margin-bottom:4px;'>Recorded Punches (" + escapeHtml(activeReq.from_date) + ")</div>" + items;
+		}
+		targetParent.insertBefore(box, targetParent.firstChild);
+	}
+
+	function syncFromToTimeFields() {
+		if (window.location.pathname.indexOf("/hrms/attendance-requests") === -1) return;
+		var wrappers = document.querySelectorAll("div.flex.flex-col");
+		var selectedReason = "";
+		for (var i = 0; i < wrappers.length; i++) {
+			var lbl = wrappers[i].querySelector("span");
+			if (!lbl) continue;
+			var t = (lbl.textContent || "").trim();
+			if (t === "Request Type" || t === "Reason") {
+				var inp = wrappers[i].querySelector("input");
+				var btn = wrappers[i].querySelector("button");
+				selectedReason = ((inp && inp.value) || (btn && btn.textContent) || "").trim();
+			}
+		}
+		var showTimes = (selectedReason === "Regularization" || selectedReason === "On Duty");
+		for (var j = 0; j < wrappers.length; j++) {
+			var span = wrappers[j].querySelector("span");
+			if (!span) continue;
+			var label = (span.textContent || "").trim();
+			if (label === "From Time" || label === "To Time") {
+				wrappers[j].style.display = showTimes ? "" : "none";
+				var timeInput = wrappers[j].querySelector("input");
+				if (timeInput && timeInput.type !== "time") {
+					timeInput.type = "time";
+				}
+			}
+		}
+	}
+
+	var pending = null;
+	function scheduleRender() {
+		if (pending) return;
+		pending = requestAnimationFrame(function () {
+			pending = null;
+			renderPunchesBanner();
+			syncFromToTimeFields();
+		});
+	}
+
+	var observer = new MutationObserver(scheduleRender);
+	observer.observe(document.body, { subtree: true, childList: true });
+	setInterval(syncFromToTimeFields, 300);
+})();
+</script>
+"""
+
+
 def _get_team_attendance_js():
 	try:
 		js_path = frappe.get_app_path("hrms_custom", "public", "js", "team_attendance_pwa.js")
@@ -1144,26 +1352,31 @@ def get_context(context):
 	optional_leaves = frappe.get_all(
 		"Leave Type", filters={"is_optional_leave": 1}, pluck="name"
 	)
-	ctx.optional_leave_types_json = frappe.as_json(optional_leaves)
+	ctx.optional_leave_types_json = frappe.as_json(optional_leaves, indent=None)
 
 	if hasattr(ctx, "boot") and isinstance(ctx.boot, dict):
 		if "__messages" not in ctx.boot or not isinstance(ctx.boot["__messages"], dict):
 			ctx.boot["__messages"] = {}
 		ctx.boot["__messages"]["Open:Leave Application"] = "Pending Approval"
 		ctx.boot["__messages"]["Open"] = "Pending Approval"
+		ctx.boot["__messages"]["Frappe HR"] = "Aionion HR"
+		ctx.boot["__messages"]["Login to Frappe HR"] = "Login to Aionion HR"
+		ctx.boot["__messages"]["Install Frappe HR"] = "Install Aionion HR"
 
 	stock_path = frappe.get_app_path("hrms", "www", "hrms.html")
 	with open(stock_path, "r") as f:
 		html = f.read()
 
+	html = html.replace("<title>Frappe HR</title>", "<title>Aionion HR</title>")
+	html = html.replace('content="Frappe HR"', 'content="Aionion HR"')
 	html = html.replace("</head>", HIDE_CSS + "</head>")
 	html = html.replace(
 		"frappe.boot = {{ boot }}",
-		'frappe.boot = {{ boot }}\n\t\t\tif (!window.frappe) window.frappe = Object();\n\t\t\tif (!window.frappe.boot) window.frappe.boot = Object();\n\t\t\tif (!window.frappe.boot["__messages"]) window.frappe.boot["__messages"] = Object();\n\t\t\twindow.frappe.boot["__messages"]["Open:Leave Application"] = "Pending Approval";\n\t\t\twindow.frappe.boot["__messages"]["Open"] = "Pending Approval";',
+		'frappe.boot = {{ boot }}\n\t\t\tif (!window.frappe) window.frappe = Object();\n\t\t\tif (!window.frappe.boot) window.frappe.boot = Object();\n\t\t\tif (!window.frappe.boot["__messages"]) window.frappe.boot["__messages"] = Object();\n\t\t\twindow.frappe.boot["__messages"]["Open:Leave Application"] = "Pending Approval";\n\t\t\twindow.frappe.boot["__messages"]["Open"] = "Pending Approval";\n\t\t\twindow.frappe.boot["__messages"]["Frappe HR"] = "Aionion HR";\n\t\t\twindow.frappe.boot["__messages"]["Login to Frappe HR"] = "Login to Aionion HR";\n\t\t\twindow.frappe.boot["__messages"]["Install Frappe HR"] = "Install Aionion HR";',
 	)
 	html = html.replace(
 		"</body>",
-		GATE_JS + ERROR_TOAST_JS + LEAVE_APPROVAL_GATE_JS + ATTENDANCE_APPROVAL_GATE_JS + HIDE_SHIFTS_JS + CANCEL_PENDING_LEAVE_JS + OPTIONAL_LEAVE_PWA_JS + _get_team_attendance_js() + _get_compensatory_leave_js() + "</body>",
+		GATE_JS + ERROR_TOAST_JS + LEAVE_APPROVAL_GATE_JS + ATTENDANCE_APPROVAL_GATE_JS + ATTENDANCE_CHECKINS_PWA_JS + HIDE_SHIFTS_JS + CANCEL_PENDING_LEAVE_JS + OPTIONAL_LEAVE_PWA_JS + _get_team_attendance_js() + _get_compensatory_leave_js() + "</body>",
 	)
 
 	ctx.stock_html = frappe.render_template(html, ctx)

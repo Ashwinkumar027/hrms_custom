@@ -380,18 +380,20 @@ class TestAttendanceRequestCancel(IntegrationTestCase):
         return doc
 
     def _make_and_submit_ar(self, reason, from_date, to_date=None, ignore_validate=False):
-        ar = frappe.get_doc(
-            {
-                "doctype": "Attendance Request",
-                "employee": self.emp,
-                "company": TEST_COMPANY,
-                "shift": SHIFT_TYPE_NAME,
-                "reason": reason,
-                "from_date": from_date,
-                "to_date": to_date or from_date,
-                "explanation": f"Test {reason}",
-            }
-        )
+        data = {
+            "doctype": "Attendance Request",
+            "employee": self.emp,
+            "company": TEST_COMPANY,
+            "shift": SHIFT_TYPE_NAME,
+            "reason": reason,
+            "from_date": from_date,
+            "to_date": to_date or from_date,
+            "explanation": f"Test {reason}",
+        }
+        if reason in ("Regularization", "On Duty"):
+            data["custom_from_time"] = "09:00:00"
+            data["custom_to_time"] = "18:00:00"
+        ar = frappe.get_doc(data)
         if ignore_validate:
             ar.flags.ignore_validate = True
         ar.insert(ignore_permissions=True)

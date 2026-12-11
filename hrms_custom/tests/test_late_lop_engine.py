@@ -195,7 +195,7 @@ class TestLateLopEngine(IntegrationTestCase):
                 created_names.setdefault("Notification Settings", []).append(EMP_USER)
                 frappe.delete_doc("Notification Settings", EMP_USER, force=1)
             frappe.delete_doc("User", EMP_USER, force=1)
-        for st in (SHIFT_MAIN, SHIFT_DISABLED):
+        for st in (SHIFT_MAIN, SHIFT_DISABLED, "_Test Late LOP 10AM Shift"):
             if frappe.db.exists("Shift Type", st):
                 created_names.setdefault("Shift Type", []).append(st)
                 frappe.delete_doc("Shift Type", st, force=1)
@@ -359,7 +359,7 @@ class TestLateLopEngine(IntegrationTestCase):
         att.submit()
         return att
 
-    def _make_approved_regularization(self, att_date, ignore_validate=True):
+    def _make_approved_regularization(self, att_date, ignore_validate=True, from_time="09:00:00", to_time="18:00:00"):
         ar = frappe.get_doc({
             "doctype": "Attendance Request",
             "employee": self.emp,
@@ -367,6 +367,8 @@ class TestLateLopEngine(IntegrationTestCase):
             "from_date": att_date,
             "to_date": att_date,
             "reason": "Regularization",
+            "custom_from_time": from_time,
+            "custom_to_time": to_time,
             "explanation": "Test regularization",
         })
         if ignore_validate:
@@ -419,36 +421,36 @@ class TestLateLopEngine(IntegrationTestCase):
         self.assertEqual(att.custom_late_lop_applied, 0)
 
     def test_t02_grace_period_boundary(self):
-        att_on_time = self._make_attendance("2026-11-02", in_time_hms="09:16:00")
-        att_late = self._make_attendance("2026-11-03", in_time_hms="09:16:01")
+        att_exact_boundary = self._make_attendance("2026-11-02", in_time_hms="09:16:00")
+        att_after_boundary = self._make_attendance("2026-11-03", in_time_hms="09:16:01")
         res = evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
         self.assertEqual(len(res), 2)
-        att_on_time.reload()
-        att_late.reload()
-        self.assertEqual(att_on_time.status, "Present")
-        self.assertEqual(att_on_time.custom_late_grace_used, 1)
-        self.assertEqual(att_on_time.custom_late_lop_applied, 0)
-        self.assertEqual(att_late.status, "Present")
-        self.assertEqual(att_late.custom_late_grace_used, 1)
-        self.assertEqual(att_late.custom_late_lop_applied, 0)
+        att_exact_boundary.reload()
+        att_after_boundary.reload()
+        self.assertEqual(att_exact_boundary.status, "Present")
+        self.assertEqual(att_exact_boundary.custom_late_grace_used, 1)
+        self.assertEqual(att_exact_boundary.custom_late_lop_applied, 0)
+        self.assertEqual(att_after_boundary.status, "Present")
+        self.assertEqual(att_after_boundary.custom_late_grace_used, 1)
+        self.assertEqual(att_after_boundary.custom_late_lop_applied, 0)
 
     def test_t03_time_limit_boundary(self):
-        att_within = self._make_attendance("2026-11-02", in_time_hms="09:31:00")
-        att_over = self._make_attendance("2026-11-03", in_time_hms="09:31:01")
+        att_exact_limit = self._make_attendance("2026-11-02", in_time_hms="09:31:00")
+        att_over_limit = self._make_attendance("2026-11-03", in_time_hms="09:31:01")
         res = evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
         self.assertEqual(len(res), 2)
-        att_within.reload()
-        att_over.reload()
-        self.assertEqual(att_within.status, "Half Day")
-        self.assertEqual(att_within.half_day_status, "Absent")
-        self.assertEqual(att_within.leave_type, "Loss of Pay")
-        self.assertEqual(att_within.custom_late_lop_applied, 1)
-        self.assertEqual(att_within.custom_late_grace_used, 0)
-        self.assertEqual(att_over.status, "Half Day")
-        self.assertEqual(att_over.half_day_status, "Absent")
-        self.assertEqual(att_over.leave_type, "Loss of Pay")
-        self.assertEqual(att_over.custom_late_lop_applied, 1)
-        self.assertEqual(att_over.custom_late_grace_used, 0)
+        att_exact_limit.reload()
+        att_over_limit.reload()
+        self.assertEqual(att_exact_limit.status, "Half Day")
+        self.assertEqual(att_exact_limit.half_day_status, "Absent")
+        self.assertEqual(att_exact_limit.leave_type, "Loss of Pay")
+        self.assertEqual(att_exact_limit.custom_late_lop_applied, 1)
+        self.assertEqual(att_exact_limit.custom_late_grace_used, 0)
+        self.assertEqual(att_over_limit.status, "Half Day")
+        self.assertEqual(att_over_limit.half_day_status, "Absent")
+        self.assertEqual(att_over_limit.leave_type, "Loss of Pay")
+        self.assertEqual(att_over_limit.custom_late_lop_applied, 1)
+        self.assertEqual(att_over_limit.custom_late_grace_used, 0)
 
     def test_t04_six_within_limit_days_first_five_grace_sixth_lop(self):
         dates = ["2026-11-02", "2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06", "2026-11-09"]
@@ -716,7 +718,19 @@ class TestLateLopEngine(IntegrationTestCase):
         self.assertEqual(att.status, "Half Day")
         self.assertEqual(att.custom_late_lop_applied, 1)
 
-        self._make_approved_regularization("2026-11-02", ignore_validate=False)
+        # Full-day Regularization excuses Late In -> reversed to Present.
+        req = frappe.get_doc({
+            "doctype": "Attendance Request",
+            "employee": self.emp,
+            "company": TEST_COMPANY,
+            "from_date": "2026-11-02",
+            "to_date": "2026-11-02",
+            "reason": "Regularization",
+            "custom_from_time": "09:00:00",
+            "custom_to_time": "18:00:00",
+            "explanation": "Full-day regularization restores Present",
+        }).insert(ignore_permissions=True)
+        req.submit()
         evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
         att.reload()
         self.assertEqual(att.status, "Present")
@@ -1054,3 +1068,46 @@ class TestLateLopEngine(IntegrationTestCase):
         emp_rows = [e for e in rep["employees"] if e["employee"] == self.emp]
         self.assertEqual(len(emp_rows), 1)
         self.assertEqual(emp_rows[0]["new_lop_half_days"], 0.5)
+
+    def test_t25_non_0900_shift_start_time_uses_shift_start(self):
+        shift_10am = "_Test Late LOP 10AM Shift"
+        if not frappe.db.exists("Shift Type", shift_10am):
+            frappe.get_doc({
+                "doctype": "Shift Type",
+                "name": shift_10am,
+                "shift_type_name": shift_10am,
+                "start_time": "10:00:00",
+                "end_time": "19:00:00",
+                "enable_late_entry_marking": 1,
+                "late_entry_grace_period": 16,
+                "custom_late_entry_grace_days": 5,
+                "custom_late_entry_grace_day_time_limit": 31,
+                "working_hours_threshold_for_half_day": 8,
+                "holiday_list": HOLIDAY_LIST_NAME,
+                "enable_auto_attendance": 0,
+            }).insert(ignore_permissions=True)
+
+        att_on_time = self._make_attendance(
+            "2026-11-02", in_time_hms="10:15:59", out_time_hms="19:00:00", shift=shift_10am
+        )
+        att_grace = self._make_attendance(
+            "2026-11-03", in_time_hms="10:16:00", out_time_hms="19:00:00", shift=shift_10am
+        )
+        att_lop = self._make_attendance(
+            "2026-11-04", in_time_hms="10:31:00", out_time_hms="19:00:00", shift=shift_10am
+        )
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+
+        att_on_time.reload()
+        att_grace.reload()
+        att_lop.reload()
+        self.assertEqual(att_on_time.status, "Present")
+        self.assertEqual(att_on_time.custom_late_grace_used, 0)
+        self.assertEqual(att_on_time.custom_late_lop_applied, 0)
+        self.assertEqual(att_grace.status, "Present")
+        self.assertEqual(att_grace.custom_late_grace_used, 1)
+        self.assertEqual(att_grace.custom_late_lop_applied, 0)
+        self.assertEqual(att_lop.status, "Half Day")
+        self.assertEqual(att_lop.half_day_status, "Absent")
+        self.assertEqual(att_lop.leave_type, "Loss of Pay")
+        self.assertEqual(att_lop.custom_late_lop_applied, 1)
