@@ -75,7 +75,7 @@ frappe.ui.form.on("Employee Agreement", {
 					"/api/method/frappe.utils.print_format.download_pdf"
 					+ "?doctype=" + encodeURIComponent("Employee Agreement")
 					+ "&name=" + encodeURIComponent(frm.doc.name)
-					+ "&format=" + encodeURIComponent("Employee Agreement - Print")
+					+ "&format=" + encodeURIComponent(frm.doc.company === "Corona Creative Solutions Private Limited" ? "Employee Agreement - Corona" : "Employee Agreement - Print")
 					+ "&no_letterhead=0"
 					+ "&pdf_generator=chrome"
 				);
