@@ -484,8 +484,124 @@ function fmt_date(d) {
 	return d ? frappe.datetime.str_to_user(d) : "____";
 }
 
+function build_corona_agreement_html(frm, ctx) {
+	const d = frm.doc;
+	const logo = ctx.company_logo || "";
+	const company_address = esc(ctx.company_address);
+	const emp_name = esc(d.aadhaar_name || d.employee_name);
+	const father = esc(d.father_name);
+	const addr = esc(d.permanent_address || d.current_address);
+	const emp_id = esc(d.employee);
+	const desig = esc(d.designation);
+	const eff_date = d.date_of_joining ? frappe.datetime.str_to_user(d.date_of_joining) : "____";
+	const exec_date = d.date ? frappe.datetime.str_to_user(d.date) : frappe.datetime.str_to_user(frappe.datetime.nowdate());
+	const place = esc(d.place || "Chennai");
+
+	return `
+	<div style="background:#fff; padding:24px 32px; border:1px solid #d1d8dd; max-height:520px; overflow-y:auto; font-family:'Times New Roman', Times, serif; font-size:13.5px; line-height:1.6; color:#111; text-align:justify;">
+		<div style="text-align:center; padding-bottom:10px; border-bottom:1px solid #222; margin-bottom:14px;">
+			${logo ? `<img src="${logo}" style="max-height:50px; width:auto; margin-bottom:4px;" /><br>` : ""}
+			<div style="font-size:15px; font-weight:bold; letter-spacing:0.5px;">CORONA CREATIVE SOLUTIONS PRIVATE LIMITED</div>
+			${company_address !== "____" ? `<div style="font-size:11.5px; color:#333; margin-top:2px;">${company_address}</div>` : ""}
+		</div>
+
+		<h3 style="text-align:center; font-size:15px; font-weight:bold; margin:0 0 14px 0; text-transform:uppercase;">EMPLOYMENT AGREEMENT AND EMPLOYEE UNDERTAKING</h3>
+
+		<p>This Employment Agreement and Employee Undertaking ("Agreement") is effective from <b>${eff_date}</b> ("Effective Date"), and executed on this <b>${exec_date}</b> ("Execution Date").</p>
+
+		<p><b>BY</b></p>
+		<p>Mr./Ms. <b>${emp_name}</b>, son/daughter of <b>${father}</b>, residing at <b>${addr}</b>, holding Employee ID <b>${emp_id}</b>, and employed as <b>${desig}</b> with <b>CORONA CREATIVE SOLUTIONS PRIVATE LIMITED</b>, having its registered office at <b>${company_address}</b> (hereinafter referred to as the "Employee", which expression shall include his/her legal heirs and representatives, where the context permits).</p>
+
+		<p><b>IN FAVOUR OF</b></p>
+		<p><b>CORONA CREATIVE SOLUTIONS PRIVATE LIMITED</b>, a company incorporated under the Companies Act, 2013, having its registered office at <b>${company_address}</b> (hereinafter referred to as the "Company" or "Corona").</p>
+
+		<p>The Employee hereby voluntarily executes this Agreement in favour of the Company and undertakes to comply with the following terms and conditions.</p>
+
+		<p style="font-weight:bold; margin:14px 0 6px 0;">1. PURPOSE AND BINDING NATURE</p>
+		<p>1.1. This Agreement sets out the obligations and undertakings applicable to the Employee during the course of employment and, where expressly provided, following cessation of employment.</p>
+		<p>1.2. The Employee acknowledges that this Agreement is issued by the Company in connection with the Employee's employment and is intended to supplement the Employee's appointment letter, employment terms and applicable Company policies.</p>
+		<p>1.3. The Employee agrees that execution and delivery of this Agreement shall constitute his/her express acceptance of the obligations contained herein and that the absence of a separate countersignature by the Company shall not, by itself, invalidate this Agreement, subject to applicable law.</p>
+
+		<p style="font-weight:bold; margin:14px 0 6px 0;">2. EMPLOYMENT OBLIGATIONS</p>
+		<p>2.1. The Employee shall discharge all assigned duties diligently, honestly and in good faith and act in the best interests of the Company.</p>
+		<p>2.2. The Employee shall comply with all applicable laws, Company policies, procedures, code of conduct and lawful instructions issued by the Company.</p>
+		<p>2.3. The Employee shall promptly disclose any actual or potential conflict of interest and shall not undertake any activity that materially conflicts with his/her employment responsibilities without prior written approval.</p>
+		<p>2.4. The Employee shall not make unauthorised representations, commitments or warranties on behalf of the Company or bind the Company to any obligation without appropriate authority.</p>
+
+		<p style="font-weight:bold; margin:14px 0 6px 0;">3. CONFIDENTIALITY AND NON-DISCLOSURE</p>
+		<p>3.1. The Employee acknowledges that he/she may have access to confidential, proprietary and commercially sensitive information relating to the Company, its affiliates, clients, customers, employees and business associates ("Confidential Information").</p>
+		<p>3.2. Confidential Information shall include business strategies, financial information, pricing, client details, databases, contractual arrangements, technical information, software, processes, internal communications, reports and any other information which is confidential by nature or designated as confidential.</p>
+		<p>3.3. The Employee undertakes to: (a) maintain strict confidentiality of all Confidential Information; (b) use such information solely for authorised employment purposes; (c) not disclose, reproduce, transfer or make such information available to any unauthorised person; (d) not use such information for personal benefit or for the benefit of any third party; and (e) take reasonable measures to prevent unauthorised access, disclosure or misuse.</p>
+		<p>3.4. These obligations shall continue after cessation of employment for so long as the information remains confidential or constitutes a trade secret, subject to applicable law.</p>
+		<p>3.5. These restrictions shall not apply to information which is publicly available without breach of this Agreement, lawfully known to the Employee without confidentiality restrictions, or required to be disclosed by law or by a competent authority.</p>
+
+		<p style="font-weight:bold; margin:14px 0 6px 0;">4. INTELLECTUAL PROPERTY RIGHTS</p>
+		<p>4.1. All work products, inventions, developments, designs, documents, software, content, processes, discoveries and other intellectual property created or developed by the Employee in the course of employment or using the Company's resources or Confidential Information ("Work Product") shall belong to the Company to the extent permitted under applicable law.</p>
+		<p>4.2. The Employee hereby agrees to assign to the Company all rights, title and interest in such Work Product, including copyright and other intellectual property rights, to the fullest extent legally permissible.</p>
+		<p>4.3. The Employee shall execute such documents and provide reasonable assistance as may be required to perfect, register or protect the Company's rights in such Work Product.</p>
+		<p>4.4. Nothing herein shall transfer ownership of intellectual property independently developed by the Employee outside the scope of employment, without use of Company resources or Confidential Information, subject to applicable law.</p>
+
+		<p style="font-weight:bold; margin:14px 0 6px 0;">5. DATA PROTECTION AND INFORMATION SECURITY</p>
+		<p>5.1. The Employee shall comply with applicable data protection and information security laws and the Company's policies.</p>
+		<p>5.2. The Employee shall: (a) access personal data and Company information only for authorised purposes; (b) not transfer or store Company or client data on unauthorised devices, accounts or platforms; (c) maintain the confidentiality of passwords and access credentials; (d) promptly report any suspected data breach, loss or unauthorised access; and (e) cooperate with the Company in addressing any security incident.</p>
+		<p>5.3. The Employee shall not retain or use Company information or personal data after cessation of employment, except where authorised or required by law.</p>
+
+		<p style="font-weight:bold; margin:14px 0 6px 0;">6. CONFLICT OF INTEREST AND NON-SOLICITATION</p>
+		<p>6.1. During employment, the Employee shall not undertake outside employment, consultancy or commercial activities which materially conflict with his/her responsibilities or the legitimate business interests of the Company without prior written approval.</p>
+		<p>6.2. The Employee shall not misuse Company resources, information, business opportunities or relationships for personal gain or for the benefit of an unauthorised third party.</p>
+		<p>6.3. During employment, the Employee shall not, without authorisation, divert Company business opportunities or induce employees, consultants or clients to discontinue or breach their existing arrangements with the Company for the benefit of a competing third party.</p>
+		<p>6.4. Nothing in this Agreement shall impose a general post-employment restriction on the Employee carrying on a lawful profession, trade or business contrary to Section 27 of the Indian Contract Act, 1872.</p>
+
+		<p style="font-weight:bold; margin:14px 0 6px 0;">7. COMPANY PROPERTY</p>
+		<p>7.1. All devices, equipment, documents, records, access cards, credentials, software and other materials provided to or accessed by the Employee in connection with employment shall remain the property of the Company or the relevant owner.</p>
+		<p>7.2. Upon cessation of employment or upon an earlier written request, the Employee shall: (a) return all Company property in his/her possession or control; (b) surrender all documents, records, devices and access credentials; (c) delete Company information stored on personal devices or accounts, subject to applicable legal preservation requirements; and (d) provide reasonable assistance in completing the handover of pending work and responsibilities.</p>
+
+		<p style="font-weight:bold; margin:14px 0 6px 0;">8. CONDUCT AND COMPLIANCE</p>
+		<p>8.1. The Employee shall comply with the Company's applicable code of conduct, anti-bribery, anti-corruption, workplace conduct and other internal policies communicated to him/her.</p>
+		<p>8.2. The Employee shall not engage in fraud, dishonesty, wilful misconduct, misappropriation or any activity prejudicial to the legitimate interests of the Company.</p>
+		<p>8.3. The Employee shall promptly report any material misconduct, fraud or regulatory violation which comes to his/her knowledge in the course of employment.</p>
+
+		<p style="font-weight:bold; margin:14px 0 6px 0;">9. TERMINATION OF EMPLOYMENT</p>
+		<p>9.1. The Company may terminate the Employee's employment by providing notice or salary in lieu thereof in accordance with the Employee's appointment letter and applicable law.</p>
+		<p>9.2. The Employee may resign by providing the applicable notice stipulated in the appointment letter or employment terms, subject to applicable law.</p>
+		<p>9.3. The Company may initiate termination proceedings for misconduct, fraud, dishonesty, material breach of contractual obligations or other grounds warranting disciplinary action, in accordance with applicable law and due process requirements.</p>
+		<p>9.4. Upon cessation of employment, the Employee shall complete all exit formalities, return Company property, hand over pending work and discontinue representing himself/herself as an employee or authorised representative of the Company.</p>
+		<p>9.5. The Company shall settle all salary, statutory dues and other amounts payable to the Employee in accordance with applicable law.</p>
+		<p>9.6. Cessation of employment shall not affect obligations relating to confidentiality, intellectual property, data protection, non-disclosure and return of Company property, which shall survive in accordance with their respective terms.</p>
+
+		<p style="font-weight:bold; margin:14px 0 6px 0;">10. BREACH AND REMEDIES</p>
+		<p>10.1. The Employee acknowledges that breach of this Agreement may cause financial, commercial or reputational harm to the Company.</p>
+		<p>10.2. In the event of a breach, the Company shall be entitled to pursue remedies available under applicable law, including injunctive relief and compensation for losses established to have been suffered.</p>
+		<p>10.3. Nothing herein shall authorise unlawful salary deductions, withholding of statutory dues or imposition of penalties contrary to applicable law.</p>
+
+		<p style="font-weight:bold; margin:14px 0 6px 0;">11. GENERAL PROVISIONS</p>
+		<p>11.1. <b>Entire Understanding:</b> This Agreement shall be read together with the Employee's appointment letter, employment terms and applicable Company policies. In case of inconsistency, applicable law and the relevant specific employment terms shall prevail to the extent required.</p>
+		<p>11.2. <b>Amendment:</b> Any amendment requiring the Employee's acceptance shall be communicated in writing and shall become effective upon such acceptance.</p>
+		<p>11.3. <b>Severability:</b> If any provision is held invalid or unenforceable, the remaining provisions shall continue to remain effective to the extent permitted by law.</p>
+		<p>11.4. <b>No Waiver:</b> Any failure or delay by the Company in enforcing its rights shall not constitute a waiver of such rights.</p>
+		<p>11.5. <b>Governing Law:</b> This Agreement shall be governed by the laws of India. Subject to applicable law and jurisdictional requirements, courts at Chennai, Tamil Nadu shall have jurisdiction over disputes arising from this Agreement.</p>
+
+		<p style="font-weight:bold; margin:14px 0 6px 0;">12. EMPLOYEE'S DECLARATION AND EXECUTION</p>
+		<p>I, the undersigned Employee, hereby expressly declare and confirm that:</p>
+		<p>(a) I have read and understood the terms and conditions of this Agreement; (b) I have been provided an opportunity to seek clarification and independent legal advice before execution; (c) I am executing this Agreement voluntarily and without coercion, undue influence or misrepresentation; (d) I understand that this Agreement is issued by the Company as a unilateral undertaking to be executed by me in favour of the Company; (e) I expressly accept and undertake to comply with the obligations contained herein; and (f) I acknowledge that the Company may retain the executed copy as evidence of my acceptance and undertaking.</p>
+
+		<div style="margin-top:22px;">
+			<p><b>SIGNED AND EXECUTED BY THE EMPLOYEE</b></p>
+			<div style="height:45px;"></div>
+			<p>Signature: ____________________________</p>
+			<p>Name: <b>${emp_name}</b></p>
+			<p>Employee ID: <b>${emp_id}</b></p>
+			<p>Date: <b>${exec_date}</b></p>
+			<p>Place: <b>${place}</b></p>
+		</div>
+	</div>`;
+}
+
 function build_agreement_html(frm, ctx) {
 	const d = frm.doc;
+	if (d.company === "Corona Creative Solutions Private Limited") {
+		return build_corona_agreement_html(frm, ctx);
+	}
 	const company_name = esc(ctx.company_name || d.company);
 	const company_address = esc(ctx.company_address);
 	const company_pan = esc(ctx.company_pan);
