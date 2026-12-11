@@ -490,7 +490,7 @@ function build_corona_agreement_html(frm, ctx) {
 	const company_address = esc(ctx.company_address);
 	const emp_name = esc(d.aadhaar_name || d.employee_name);
 	const father = esc(d.father_name);
-	const addr = esc(d.permanent_address || ctx.permanent_address);
+	const addr = esc(d.full_address || d.permanent_address || ctx.permanent_address);
 	const emp_id = esc(d.employee);
 	const desig = esc(d.designation);
 	const eff_date = d.date_of_joining ? frappe.datetime.str_to_user(d.date_of_joining) : "____";
