@@ -7,4 +7,5 @@ hrms_custom.patches.rebuild_employee_tree
 hrms_custom.patches.v1_0.add_shift_assignment_multi_location
 hrms_custom.patches.v1_0.add_attendance_request_from_to_time
 hrms_custom.patches.v1_0.add_grace_lop_email_settings
+hrms_custom.patches.v1_0.add_compensatory_leave_status_fields
 # Patches added in this section will be executed after doctypes are migrated

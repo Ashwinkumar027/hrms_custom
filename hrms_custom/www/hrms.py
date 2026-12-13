@@ -1,3 +1,4 @@
+import re
 import frappe
 from hrms.www.hrms import get_context as stock_get_context
 
@@ -18,6 +19,160 @@ ion-tab-button[href*="expense-claims"],
     .sm\\:w-96 {
         margin-left: auto !important;
         margin-right: auto !important;
+    }
+}
+
+/* Mobile PWA Canvas & Color Polish: uniform cool slate canvas so white cards pop with zero colorless dead gaps */
+html, body, #app, ion-app, ion-router-outlet, .ion-page, ion-content {
+    --background: #f1f5f9 !important;
+    background-color: #f1f5f9 !important;
+}
+
+ion-content .bg-gray-50,
+ion-content .bg-gray-100 {
+    background-color: #f1f5f9 !important;
+}
+
+ion-header, ion-toolbar, ion-tab-bar {
+    --background: #ffffff !important;
+    background-color: #ffffff !important;
+    border-color: #e2e8f0 !important;
+}
+
+ion-content .bg-white.rounded,
+ion-content .bg-white.rounded-lg,
+ion-content .bg-white.rounded-md,
+ion-content .bg-white.shadow,
+ion-content .bg-white.shadow-sm {
+    border: 1px solid #e2e8f0 !important;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+}
+
+/* Tighten oversized dead vertical gaps between PWA sections */
+ion-content .gap-8,
+ion-content .gap-10 {
+    gap: 16px !important;
+}
+ion-content .py-6,
+ion-content .py-8 {
+    padding-top: 14px !important;
+    padding-bottom: 14px !important;
+}
+
+/* Mobile PWA Polish: hidden coarse-pointer scrollbars, dialogs, shimmer, micro-interactions, salary blur */
+@media (pointer: coarse) {
+    ::-webkit-scrollbar { display: none; width: 0; height: 0; }
+    * { scrollbar-width: none; }
+}
+
+ion-modal::part(content) {
+    border-radius: 18px 18px 0 0;
+}
+
+ion-modal .rounded.border-4.overflow-hidden {
+    width: 100% !important;
+    height: 200px !important;
+}
+
+ion-modal iframe {
+    width: 100% !important;
+    min-width: 100% !important;
+    height: 200px !important;
+    border: 0 !important;
+    display: block !important;
+}
+
+.toaster, [data-sonner-toaster] {
+    bottom: 76px !important;
+}
+
+.aion-ql-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+.aion-ql-blue { background: #eff6ff; color: #2563eb; }
+.aion-ql-emerald { background: #ecfdf5; color: #059669; }
+.aion-ql-indigo { background: #eef2ff; color: #4f46e5; }
+.aion-ql-amber { background: #fffbeb; color: #d97706; }
+.aion-ql-slate { background: #f1f5f9; color: #475569; }
+
+.aion-select {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 28px !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 8px center;
+    background-size: 14px 14px;
+}
+
+.aion-tap { transition: transform 0.12s ease; }
+.aion-tap:active { transform: scale(0.985); }
+
+.aion-salary-blur {
+    filter: blur(5px) !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+}
+
+dialog.aion-dialog,
+dialog.aion-dialog:focus,
+dialog.aion-dialog:focus-visible {
+    outline: none !important;
+}
+
+dialog.aion-dialog::backdrop {
+    background: rgba(15, 23, 42, 0.45);
+}
+
+dialog.aion-dialog[open] {
+    overscroll-behavior: contain;
+    animation: aion-sheet-up 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.aion-skeleton {
+    background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+    background-size: 200% 100%;
+    animation: aion-shimmer 1.2s infinite;
+}
+
+.aion-spin {
+    animation: aion-rotate 0.8s linear infinite;
+}
+
+.aion-live-dot {
+    animation: aion-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes aion-sheet-up {
+    from { opacity: 0; transform: translateY(14px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes aion-shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+}
+
+@keyframes aion-rotate {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+@keyframes aion-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    dialog.aion-dialog[open], .aion-skeleton, .aion-spin, .aion-live-dot, .aion-tap {
+        animation: none !important;
+        transition: none !important;
     }
 }
 </style>
@@ -262,6 +417,14 @@ ERROR_TOAST_JS = """
 			}
 			return messages.length ? messages.join(" ") : null;
 		} catch (e) {}
+		try {
+			var errData = JSON.parse(bodyText);
+			if (errData && errData.exception) {
+				var exc = String(errData.exception);
+				var colonIdx = exc.indexOf(": ");
+				return stripHtml(colonIdx !== -1 ? exc.slice(colonIdx + 2) : exc);
+			}
+		} catch (e2) {}
 		return null;
 	}
 
@@ -287,6 +450,73 @@ ERROR_TOAST_JS = """
 		true
 	);
 
+	function getOpenIonModalTarget() {
+		return (
+			document.querySelector("ion-modal.show-modal .ion-page") ||
+			document.querySelector("ion-modal.show-modal")
+		);
+	}
+
+	function hasVisibleFrappeToast(msg) {
+		if (getOpenIonModalTarget()) return false;
+		var toastRoot = document.getElementById("frappeui-toast-root");
+		if (!toastRoot) return false;
+		var items = toastRoot.querySelectorAll(".pointer-events-auto");
+		for (var i = 0; i < items.length; i++) {
+			if ((items[i].textContent || "").indexOf(msg) !== -1) return true;
+		}
+		return false;
+	}
+
+	function showFallbackErrorToast(msg) {
+		if (!msg) return;
+		if (hasVisibleFrappeToast(msg)) return;
+		var modalTarget = getOpenIonModalTarget();
+		var container = null;
+		if (modalTarget) {
+			container = modalTarget.querySelector(".hrms-custom-modal-error-root");
+			if (!container) {
+				container = document.createElement("div");
+				container.className = "hrms-custom-modal-error-root";
+				container.style.cssText = "position:absolute;top:24px;left:16px;right:16px;z-index:999999;pointer-events:none;display:flex;flex-direction:column;gap:8px;";
+				modalTarget.insertBefore(container, modalTarget.firstChild);
+			}
+		} else {
+			container = document.getElementById("hrms-custom-error-toast-root");
+			if (!container) {
+				container = document.createElement("div");
+				container.id = "hrms-custom-error-toast-root";
+				container.style.cssText = "position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:999999;max-width:92vw;width:380px;pointer-events:none;display:flex;flex-direction:column;gap:8px;";
+				document.body.appendChild(container);
+			}
+		}
+		// Dedupe if identical toast is already visible
+		var existing = container.querySelectorAll("[data-toast-msg]");
+		for (var i = 0; i < existing.length; i++) {
+			if (existing[i].getAttribute("data-toast-msg") === msg) return;
+		}
+		var box = document.createElement("div");
+		box.setAttribute("role", "alert");
+		box.setAttribute("data-toast-msg", msg);
+		box.style.cssText = "pointer-events:auto;background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;border-radius:10px;padding:12px 14px;font-size:13px;line-height:1.4;box-shadow:0 4px 12px rgba(0,0,0,0.12);display:flex;align-items:flex-start;justify-content:space-between;gap:10px;";
+		var textEl = document.createElement("span");
+		textEl.textContent = msg;
+		var closeBtn = document.createElement("button");
+		closeBtn.type = "button";
+		closeBtn.textContent = "\u00d7";
+		closeBtn.setAttribute("aria-label", "Close");
+		closeBtn.style.cssText = "background:none;border:none;color:#991B1B;font-size:16px;line-height:1;cursor:pointer;padding:0 2px;flex-shrink:0;";
+		closeBtn.onclick = function () {
+			if (box.parentNode) box.parentNode.removeChild(box);
+		};
+		box.appendChild(textEl);
+		box.appendChild(closeBtn);
+		container.appendChild(box);
+		setTimeout(function () {
+			if (box.parentNode) box.parentNode.removeChild(box);
+		}, 15000);
+	}
+
 	var originalFetch = window.fetch;
 	window.fetch = function () {
 		return originalFetch.apply(this, arguments).then(
@@ -299,8 +529,14 @@ ERROR_TOAST_JS = """
 						.clone()
 						.text()
 						.then(function (text) {
-							lastServerMessage = extractServerMessage(text);
+							var msg = extractServerMessage(text);
+							lastServerMessage = msg;
 							lastServerMessageAt = Date.now();
+							if (msg) {
+								setTimeout(function () {
+									showFallbackErrorToast(msg);
+								}, 250);
+							}
 							return response;
 						})
 						.catch(function () {
@@ -321,6 +557,7 @@ ERROR_TOAST_JS = """
 	function scanForGenericToasts() {
 		var toastRoot = document.getElementById("frappeui-toast-root");
 		if (!toastRoot) return;
+		toastRoot.style.zIndex = "999999";
 
 		var toastWrappers = toastRoot.querySelectorAll(".pointer-events-auto");
 		var hasActiveAccurateError = false;
@@ -368,6 +605,21 @@ ERROR_TOAST_JS = """
 
 	var observer = new MutationObserver(scheduleScan);
 	observer.observe(document.body, { subtree: true, childList: true });
+
+	window.addEventListener("unhandledrejection", function (ev) {
+		var reason = ev && ev.reason;
+		var msg = null;
+		if (reason && reason.messages && reason.messages.length) {
+			msg = stripHtml(reason.messages.join(" "));
+		} else if (lastServerMessage && Date.now() - lastServerMessageAt < MESSAGE_TTL_MS) {
+			msg = lastServerMessage;
+		}
+		if (msg) {
+			setTimeout(function () {
+				showFallbackErrorToast(msg);
+			}, 100);
+		}
+	});
 })();
 </script>
 """
@@ -463,9 +715,13 @@ LEAVE_APPROVAL_GATE_JS = """
 		if (pendingApproverFetch[docname]) return;
 		pendingApproverFetch[docname] = true;
 
+		var csrfToken = window.csrf_token || (window.frappe && window.frappe.csrf_token) || "";
 		originalFetch("/api/method/frappe.client.get_value", {
 			method: "POST",
-			headers: { "Content-Type": "application/json; charset=utf-8" },
+			headers: {
+				"Content-Type": "application/json; charset=utf-8",
+				"X-Frappe-CSRF-Token": csrfToken,
+			},
 			body: JSON.stringify({
 				doctype: "Leave Application",
 				fieldname: "leave_approver",
@@ -488,6 +744,7 @@ LEAVE_APPROVAL_GATE_JS = """
 	function findApprovalButtonsContainer() {
 		var buttons = document.querySelectorAll("button");
 		for (var i = 0; i < buttons.length; i++) {
+			if (buttons[i].closest && buttons[i].closest("[data-pwa-team-requests]")) continue;
 			var text = (buttons[i].textContent || "").trim();
 			if (text === "Approve") return buttons[i].parentElement;
 		}
@@ -650,9 +907,13 @@ ATTENDANCE_APPROVAL_GATE_JS = """
 		if (pendingEmployeeUserFetch[employeeCode]) return;
 		pendingEmployeeUserFetch[employeeCode] = true;
 
+		var csrfToken = window.csrf_token || (window.frappe && window.frappe.csrf_token) || "";
 		originalFetch("/api/method/frappe.client.get_value", {
 			method: "POST",
-			headers: { "Content-Type": "application/json; charset=utf-8" },
+			headers: {
+				"Content-Type": "application/json; charset=utf-8",
+				"X-Frappe-CSRF-Token": csrfToken,
+			},
 			body: JSON.stringify({
 				doctype: "Employee",
 				fieldname: "user_id",
@@ -677,9 +938,13 @@ ATTENDANCE_APPROVAL_GATE_JS = """
 		if (pendingEmployeeUserFetch["req:" + docname]) return;
 		pendingEmployeeUserFetch["req:" + docname] = true;
 
+		var csrfToken2 = window.csrf_token || (window.frappe && window.frappe.csrf_token) || "";
 		originalFetch("/api/method/frappe.client.get_value", {
 			method: "POST",
-			headers: { "Content-Type": "application/json; charset=utf-8" },
+			headers: {
+				"Content-Type": "application/json; charset=utf-8",
+				"X-Frappe-CSRF-Token": csrfToken2,
+			},
 			body: JSON.stringify({
 				doctype: "Attendance Request",
 				fieldname: "employee",
@@ -702,6 +967,7 @@ ATTENDANCE_APPROVAL_GATE_JS = """
 	function findApprovalButtonsContainer() {
 		var buttons = document.querySelectorAll("button");
 		for (var i = 0; i < buttons.length; i++) {
+			if (buttons[i].closest && buttons[i].closest("[data-pwa-team-requests]")) continue;
 			var text = (buttons[i].textContent || "").trim();
 			if (text === "Approve") return buttons[i].parentElement;
 		}
@@ -1186,8 +1452,13 @@ ATTENDANCE_CHECKINS_PWA_JS = """
 							activeReq = {
 								name: doc.name,
 								employee: doc.employee,
+								reason: doc.reason || "",
 								from_date: doc.from_date,
 								to_date: doc.to_date || doc.from_date,
+								from_time: doc.custom_from_time || "",
+								to_time: doc.custom_to_time || "",
+								perm_from_time: doc.custom_permission_from_time || "",
+								perm_to_time: doc.custom_permission_to_time || "",
 							};
 							fetchPunchesIfNeeded(activeReq);
 							scheduleRender();
@@ -1208,9 +1479,13 @@ ATTENDANCE_CHECKINS_PWA_JS = """
 		if (key in punchesByKey || pendingByKey[key]) return;
 		pendingByKey[key] = true;
 
+		var csrfToken = window.csrf_token || (window.frappe && window.frappe.csrf_token) || "";
 		originalFetch("/api/method/hrms_custom.overrides.attendance_request.get_attendance_request_checkins", {
 			method: "POST",
-			headers: { "Content-Type": "application/json; charset=utf-8" },
+			headers: {
+				"Content-Type": "application/json; charset=utf-8",
+				"X-Frappe-CSRF-Token": csrfToken,
+			},
 			body: JSON.stringify({
 				employee: req.employee,
 				from_date: req.from_date,
@@ -1227,6 +1502,34 @@ ATTENDANCE_CHECKINS_PWA_JS = """
 			.catch(function () {
 				delete pendingByKey[key];
 			});
+	}
+
+	function fmtTime12h(raw) {
+		if (!raw) return "";
+		var s = String(raw).trim();
+		var timePart = s.indexOf(" ") !== -1 ? s.split(" ")[1] : s;
+		var parts = timePart.split(":");
+		if (parts.length < 2) return s;
+		var h = parseInt(parts[0], 10);
+		var m = parts[1];
+		if (isNaN(h)) return s;
+		var ampm = h >= 12 ? "PM" : "AM";
+		var h12 = h % 12;
+		if (h12 === 0) h12 = 12;
+		return (h12 < 10 ? "0" + h12 : String(h12)) + ":" + m + " " + ampm;
+	}
+
+	function resolveAppliedTime(req) {
+		if (!req) return "";
+		var reason = req.reason || "";
+		if (reason === "Work From Home" || reason === "WFH") return "";
+		if (req.from_time && req.to_time) {
+			return fmtTime12h(req.from_time) + " – " + fmtTime12h(req.to_time);
+		}
+		if (req.perm_from_time && req.perm_to_time) {
+			return fmtTime12h(req.perm_from_time) + " – " + fmtTime12h(req.perm_to_time);
+		}
+		return "";
 	}
 
 	function escapeHtml(str) {
@@ -1253,28 +1556,35 @@ ATTENDANCE_CHECKINS_PWA_JS = """
 		}
 		if (!targetParent) return;
 
+		var fullKey = key + "|" + activeReq.name + "|" + (activeReq.from_time || "") + "|" + (activeReq.perm_from_time || "");
 		var existing = targetParent.querySelector("#aionion-arq-punches");
-		if (existing && existing.getAttribute("data-key") === key) return;
+		if (existing && existing.getAttribute("data-key") === fullKey) return;
 		if (existing) existing.remove();
 
 		var punches = punchesByKey[key];
 		var box = document.createElement("div");
 		box.id = "aionion-arq-punches";
-		box.setAttribute("data-key", key);
+		box.setAttribute("data-key", fullKey);
 		box.style.cssText = "margin:8px 0;padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12px;color:#1e293b;";
 
+		var html = [];
 		if (!punches.length) {
-			box.innerHTML = "<strong>Recorded Punches (" + escapeHtml(activeReq.from_date) + "):</strong> None";
+			html.push("<div><strong>Recorded Punches (" + escapeHtml(activeReq.from_date) + "):</strong> None</div>");
 		} else {
 			var items = punches
 				.map(function (p) {
-					var t = (p.time || "").split(" ")[1] || p.time;
-					var tag = p.custom_auto_closed ? " <span style='color:#b45309;font-weight:600;'>(Auto-closed)</span>" : "";
+					var t = fmtTime12h(p.time);
+					var tag = p.custom_auto_closed ? " <span style='color:#b45309;font-weight:600;'>(Auto)</span>" : "";
 					return "<div><b>" + escapeHtml(p.log_type) + "</b>: " + escapeHtml(t) + tag + "</div>";
 				})
 				.join("");
-			box.innerHTML = "<div style='font-weight:600;margin-bottom:4px;'>Recorded Punches (" + escapeHtml(activeReq.from_date) + ")</div>" + items;
+			html.push("<div style='font-weight:600;margin-bottom:4px;'>Recorded Punches (" + escapeHtml(activeReq.from_date) + ")</div>" + items);
 		}
+		var appliedTime = resolveAppliedTime(activeReq);
+		if (appliedTime) {
+			html.push("<div style='margin-top:6px;padding-top:6px;border-top:1px solid #e2e8f0;color:#1d4ed8;'><strong>Applied Time:</strong> " + escapeHtml(appliedTime) + "</div>");
+		}
+		box.innerHTML = html.join("");
 		targetParent.insertBefore(box, targetParent.firstChild);
 	}
 
@@ -1330,7 +1640,7 @@ def _get_team_attendance_js():
 		js_path = frappe.get_app_path("hrms_custom", "public", "js", "team_attendance_pwa.js")
 		with open(js_path, "r", encoding="utf-8") as f:
 			code = f.read()
-		return f"<script>\n{{% raw %}}\n{code}\n{{% endraw %}}\n</script>"
+		return f"<script>\n{code}\n</script>"
 	except Exception:
 		return ""
 
@@ -1341,7 +1651,17 @@ def _get_compensatory_leave_js():
 		js_path = frappe.get_app_path("hrms_custom", "public", "js", "compensatory_leave_pwa.js")
 		with open(js_path, "r", encoding="utf-8") as f:
 			code = f.read()
-		return f"<script>\n{{% raw %}}\n{code}\n{{% endraw %}}\n</script>"
+		return f"<script>\n{code}\n</script>"
+	except Exception:
+		return ""
+
+
+def _get_pwa_refresh_sync_js():
+	try:
+		js_path = frappe.get_app_path("hrms_custom", "public", "js", "pwa_refresh_sync.js")
+		with open(js_path, "r", encoding="utf-8") as f:
+			code = f.read()
+		return f"<script>\n{code}\n</script>"
 	except Exception:
 		return ""
 
@@ -1367,8 +1687,14 @@ def get_context(context):
 	with open(stock_path, "r") as f:
 		html = f.read()
 
-	html = html.replace("<title>Frappe HR</title>", "<title>Aionion HR</title>")
-	html = html.replace('content="Frappe HR"', 'content="Aionion HR"')
+	html = re.sub(r"<title>[^<]*Frappe HR[^<]*</title>", "<title>Aionion HR</title>", html, flags=re.IGNORECASE)
+	html = re.sub(r'content=(["\'])Frappe HR\1', 'content="Aionion HR"', html, flags=re.IGNORECASE)
+	html = re.sub(
+		r'<link[^>]*rel=["\']manifest["\'][^>]*>',
+		'<link rel="manifest" href="/api/method/hrms_custom.api.pwa_sync.get_webmanifest?v=2">',
+		html,
+		flags=re.IGNORECASE,
+	)
 	html = html.replace("</head>", HIDE_CSS + "</head>")
 	html = html.replace(
 		"frappe.boot = {{ boot }}",
@@ -1376,8 +1702,12 @@ def get_context(context):
 	)
 	html = html.replace(
 		"</body>",
-		GATE_JS + ERROR_TOAST_JS + LEAVE_APPROVAL_GATE_JS + ATTENDANCE_APPROVAL_GATE_JS + ATTENDANCE_CHECKINS_PWA_JS + HIDE_SHIFTS_JS + CANCEL_PENDING_LEAVE_JS + OPTIONAL_LEAVE_PWA_JS + _get_team_attendance_js() + _get_compensatory_leave_js() + "</body>",
+		GATE_JS + ERROR_TOAST_JS + LEAVE_APPROVAL_GATE_JS + ATTENDANCE_APPROVAL_GATE_JS + ATTENDANCE_CHECKINS_PWA_JS + HIDE_SHIFTS_JS + CANCEL_PENDING_LEAVE_JS + OPTIONAL_LEAVE_PWA_JS + "</body>",
 	)
 
-	ctx.stock_html = frappe.render_template(html, ctx)
+	rendered = frappe.render_template(html, ctx)
+	ctx.stock_html = rendered.replace(
+		"</body>",
+		_get_team_attendance_js() + _get_compensatory_leave_js() + _get_pwa_refresh_sync_js() + "</body>",
+	)
 	return ctx

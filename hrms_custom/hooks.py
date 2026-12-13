@@ -21,6 +21,7 @@ doctype_js = {
     "Employee": "public/js/employee.js",
     "Leave Application": "public/js/leave_application.js",
     "Attendance Request": "public/js/attendance_request.js",
+    "Compensatory Leave Request": "public/js/compensatory_leave_request.js",
 }
 
 fixtures = [
@@ -194,6 +195,7 @@ override_doctype_class = {
     "Shift Type": "hrms_custom.overrides.shift_type.CustomShiftType",
     "Leave Application": "hrms_custom.overrides.leave_application.CustomLeaveApplication",
     "Interview": "hrms_custom.overrides.interview.CustomInterview",
+    "Compensatory Leave Request": "hrms_custom.overrides.compensatory_leave_request.CustomCompensatoryLeaveRequest",
 }
 
 override_whitelisted_methods = {
@@ -215,11 +217,13 @@ permission_query_conditions = {
     "TA Reimbursement Claim": "hrms_custom.permissions.ta_reimbursement_claim.get_permission_query_conditions",
     "Attendance": "hrms_custom.permissions.attendance.get_permission_query_conditions",
     "Employee Agreement": "hrms_custom.permissions.employee_agreement.get_permission_query_conditions",
+    "Compensatory Leave Request": "hrms_custom.permissions.compensatory_leave_request.get_permission_query_conditions",
 }
 
 has_permission = {
     "TA Reimbursement Claim": "hrms_custom.permissions.ta_reimbursement_claim.has_permission",
     "Employee Agreement": "hrms_custom.permissions.employee_agreement.has_permission",
+    "Compensatory Leave Request": "hrms_custom.permissions.compensatory_leave_request.has_permission",
 }
 
 scheduler_events = {
@@ -279,7 +283,10 @@ doc_events = {
     },
     "Attendance": {
         "validate": "hrms_custom.hrms_custom.utils.attendance_lock.check_attendance_lock",
-        "before_cancel": "hrms_custom.hrms_custom.utils.attendance_lock.check_attendance_lock"
+        "before_cancel": [
+            "hrms_custom.hrms_custom.utils.attendance_lock.check_attendance_lock",
+            "hrms_custom.overrides.compensatory_leave_request.check_approved_comp_off_before_attendance_cancel",
+        ],
     },
     "Leave Application": {
         "validate": "hrms_custom.hrms_custom.utils.attendance_lock.check_leave_application_lock",
@@ -288,7 +295,8 @@ doc_events = {
         "validate": "hrms_custom.hrms_custom.utils.attendance_lock.check_attendance_request_lock",
     },
     "Compensatory Leave Request": {
-        "before_submit": "hrms_custom.overrides.compensatory_leave_request.validate_self_approval"
+        "validate": "hrms_custom.hrms_custom.utils.attendance_lock.check_compensatory_leave_request_lock",
+        "before_submit": "hrms_custom.overrides.compensatory_leave_request.validate_self_approval",
     },
     "Employee Registration Form": {
         "on_update": "hrms_custom.hrms_custom.utils.form_fill_tracking.increment_fill_count"

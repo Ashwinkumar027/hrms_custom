@@ -29,7 +29,7 @@ def execute(since_date=None):
             "status": ["in", ["Present", "Half Day"]],
             "custom_absent_due_to_missing_checkout": ["!=", 1],
         },
-        fields=["name", "employee", "employee_name", "attendance_date", "leave_application"],
+        fields=["name", "employee", "employee_name", "attendance_date", "leave_application", "shift"],
         order_by="employee asc, attendance_date asc, name asc",
     )
 
@@ -99,7 +99,29 @@ def _is_deadlock_error(exc):
     return bool(args and args[0] == 1213)
 
 
+def _is_holiday_or_weekly_off(employee, att_date, shift=None):
+    """Return True if att_date is a Weekly Off or Mandatory Holiday for the employee/shift."""
+    d = getdate(att_date)
+    hl = None
+    if shift:
+        hl = frappe.db.get_value("Shift Type", shift, "holiday_list")
+    if not hl:
+        try:
+            from hrms.hr.utils import get_holiday_list_for_employee
+            hl = get_holiday_list_for_employee(employee, raise_exception=False, as_on=d)
+        except Exception:
+            hl = frappe.db.get_value("Employee", employee, "holiday_list")
+    if not hl:
+        comp = frappe.db.get_value("Employee", employee, "company")
+        if comp:
+            hl = frappe.db.get_value("Company", comp, "default_holiday_list")
+    if not hl:
+        return False
+    return bool(frappe.db.exists("Holiday", {"parent": hl, "holiday_date": d}))
+
+
 def _force_absent(att, max_retries=3):
+    is_holiday = _is_holiday_or_weekly_off(att.employee, att.attendance_date, att.get("shift"))
     for attempt in range(1, max_retries + 1):
         try:
             _locked = frappe.db.sql(
@@ -111,22 +133,35 @@ def _force_absent(att, max_retries=3):
                 _log(f"Skipped {att.name} - docstatus changed to {current_docstatus} before update")
                 return False
 
-            frappe.db.set_value(
-                "Attendance",
-                att.name,
-                {
-                    "status": "Half Day",
-                    "half_day_status": "Absent",
-                    "leave_type": "Loss of Pay",
-                    "late_entry": 0,
-                    "early_exit": 0,
-                    "custom_absent_due_to_missing_checkout": 1,
-                    "custom_absent_reason": ABSENT_REASON,
-                    "custom_late_lop_applied": 0,
-                    "custom_late_grace_used": 0,
-                },
-                update_modified=True,
-            )
+            if is_holiday:
+                # On Weekly Off / Holiday, flag missing checkout (blocks Comp-Off until regularized)
+                # without charging a 0.5 Loss of Pay salary deduction.
+                frappe.db.set_value(
+                    "Attendance",
+                    att.name,
+                    {
+                        "custom_absent_due_to_missing_checkout": 1,
+                        "custom_absent_reason": ABSENT_REASON,
+                    },
+                    update_modified=True,
+                )
+            else:
+                frappe.db.set_value(
+                    "Attendance",
+                    att.name,
+                    {
+                        "status": "Half Day",
+                        "half_day_status": "Absent",
+                        "leave_type": "Loss of Pay",
+                        "late_entry": 0,
+                        "early_exit": 0,
+                        "custom_absent_due_to_missing_checkout": 1,
+                        "custom_absent_reason": ABSENT_REASON,
+                        "custom_late_lop_applied": 0,
+                        "custom_late_grace_used": 0,
+                    },
+                    update_modified=True,
+                )
             frappe.db.commit()
             return True
         except Exception as exc:

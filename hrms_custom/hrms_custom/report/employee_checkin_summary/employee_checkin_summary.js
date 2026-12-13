@@ -18,7 +18,7 @@ frappe.query_reports["Employee Checkin Summary"] = {
             fieldname: "status",
             label: __("Status"),
             fieldtype: "Select",
-            options: ["", "Completed", "Missing Check-out", "Missing Check-in", "Auto Closed", "Not Checked In"],
+            options: ["", "Completed", "Missing Check-out", "Missing Check-in", "Auto Closed", "Unregularized Anomalies", "Not Checked In"],
         },
         {
             fieldname: "employee",
@@ -75,10 +75,43 @@ frappe.query_reports["Employee Checkin Summary"] = {
         if (column.fieldname === "auto_closed") {
             if (data.auto_closed === "AUTO") {
                 value = "<span style='background: #fff7ed; color: #ea580c; border: 1px solid #ffedd5; padding: 2px 6px; border-radius: 4px; font-weight: 600; font-size: 10.5px;'>AUTO</span>";
-            } else if (data.check_in && data.check_out) {
+            } else if (data.status === "Completed") {
                 value = "<span style='background: #f0fdf4; color: #16a34a; border: 1px solid #dcfce7; padding: 2px 6px; border-radius: 4px; font-weight: 600; font-size: 10.5px;'>REGULAR</span>";
+            } else if (data.status === "Missing Check-out") {
+                value = "<span style='background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 10.5px;'>MISSING OUT</span>";
+            } else if (data.status === "Missing Check-in") {
+                value = "<span style='background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 10.5px;'>MISSING IN</span>";
             } else {
                 value = "<span style='color: #94a3b8;'>-</span>";
+            }
+        }
+
+        // 3b. Arrival Status Badge
+        if (column.fieldname === "arrival_status" && data.arrival_status) {
+            if (data.arrival_status === "Late LOP") {
+                value = "<span style='background: #fef2f2; color: #b91c1c; border: 1px solid #fca5a5; padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 10.5px;'>LATE LOP</span>";
+            } else if (data.arrival_status === "Grace Used") {
+                value = "<span style='background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; padding: 2px 6px; border-radius: 4px; font-weight: 600; font-size: 10.5px;'>GRACE</span>";
+            } else if (data.arrival_status === "Regularized") {
+                value = "<span style='background: #f0fdfa; color: #0f766e; border: 1px solid #99f6e4; padding: 2px 6px; border-radius: 4px; font-weight: 600; font-size: 10.5px;'>REGULARIZED</span>";
+            } else {
+                value = "<span style='background: #f8fafc; color: #475569; border: 1px solid #e2e8f0; padding: 2px 6px; border-radius: 4px; font-weight: 600; font-size: 10.5px;'>ON TIME</span>";
+            }
+        }
+
+        // 3c. Attendance Status Badge
+        if (column.fieldname === "attendance_status" && data.attendance_status) {
+            const st = String(data.attendance_status).trim();
+            if (st === "M(CO)" || st === "LOP" || st === "LWP" || st === "A") {
+                value = "<span style='background: #e74c3c; color: #ffffff; padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 10.5px;'>" + frappe.utils.escape_html(st) + "</span>";
+            } else if (st === "HD/LOP" || st.endsWith("+A")) {
+                value = "<span style='background: #fef2f2; color: #b91c1c; border: 1px solid #fca5a5; padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 10.5px;'>" + frappe.utils.escape_html(st) + "</span>";
+            } else if (st.endsWith("-PND")) {
+                value = "<span style='background: #fff5f5; color: #e74c3c; border: 1px dashed #e74c3c; padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 10.5px;'>" + frappe.utils.escape_html(st) + "</span>";
+            } else if (st === "P" || st === "P(G)" || st === "WFH") {
+                value = "<span style='background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; padding: 2px 6px; border-radius: 4px; font-weight: 700; font-size: 10.5px;'>" + frappe.utils.escape_html(st) + "</span>";
+            } else if (st === "REG" || st === "OD" || st === "OD(G)") {
+                value = "<span style='background: #f0fdfa; color: #0f766e; border: 1px solid #99f6e4; padding: 2px 6px; border-radius: 4px; font-weight: 600; font-size: 10.5px;'>" + frappe.utils.escape_html(st) + "</span>";
             }
         }
 

@@ -115,6 +115,44 @@ def check_leave_application_lock(doc, method=None):
         frappe.throw(msg, title=_("Payroll Period Locked"))
 
 
+def check_compensatory_leave_request_lock(doc, method=None):
+    if _has_hr_manager_role():
+        return
+    if getattr(doc, "custom_status", None) in ("Rejected", "Cancelled"):
+        return
+    if not (
+        doc.docstatus == 0
+        and (
+            doc.is_new()
+            or doc.has_value_changed("employee")
+            or doc.has_value_changed("work_from_date")
+            or doc.has_value_changed("work_end_date")
+        )
+    ):
+        return
+    threshold = _get_lock_threshold()
+    if threshold is None:
+        return
+    from_d = getdate(doc.work_from_date)
+    end_d = getdate(doc.work_end_date or doc.work_from_date)
+    if end_d <= threshold or from_d <= threshold:
+        threshold_str = threshold.strftime("%d-%b-%Y")
+        if from_d == end_d:
+            date_str = from_d.strftime("%d-%b-%Y")
+            msg = _(
+                "Compensatory Leave Request for <b>{0}</b> cannot be submitted. "
+                "Dates on or before <b>{1}</b> are locked. "
+                "That payroll period is locked. Please contact HR."
+            ).format(date_str, threshold_str)
+        else:
+            msg = _(
+                "Compensatory Leave Request for <b>{0}</b> to <b>{1}</b> cannot be submitted. "
+                "Dates on or before <b>{2}</b> are locked. "
+                "That payroll period is locked. Please contact HR."
+            ).format(from_d.strftime("%d-%b-%Y"), end_d.strftime("%d-%b-%Y"), threshold_str)
+        frappe.throw(msg, title=_("Payroll Period Locked"))
+
+
 def check_attendance_request_lock(doc, method=None):
     if _has_hr_manager_role():
         return
@@ -150,4 +188,42 @@ def check_attendance_request_lock(doc, method=None):
                 "Dates on or before <b>{2}</b> are locked. "
                 "That payroll period is locked. Please contact HR."
             ).format(from_str, to_str, threshold_str)
+        frappe.throw(msg, title=_("Payroll Period Locked"))
+
+
+def check_compensatory_leave_request_lock(doc, method=None):
+    if _has_hr_manager_role():
+        return
+    if getattr(doc, "custom_status", None) in ("Rejected", "Cancelled"):
+        return
+    if not (
+        doc.docstatus == 0
+        and (
+            doc.is_new()
+            or doc.has_value_changed("employee")
+            or doc.has_value_changed("work_from_date")
+            or doc.has_value_changed("work_end_date")
+        )
+    ):
+        return
+    threshold = _get_lock_threshold()
+    if threshold is None:
+        return
+    from_d = getdate(doc.work_from_date)
+    end_d = getdate(doc.work_end_date or doc.work_from_date)
+    if end_d <= threshold or from_d <= threshold:
+        threshold_str = threshold.strftime("%d-%b-%Y")
+        if from_d == end_d:
+            date_str = from_d.strftime("%d-%b-%Y")
+            msg = _(
+                "Compensatory Leave Request for <b>{0}</b> cannot be submitted. "
+                "Dates on or before <b>{1}</b> are locked. "
+                "That payroll period is locked. Please contact HR."
+            ).format(date_str, threshold_str)
+        else:
+            msg = _(
+                "Compensatory Leave Request for <b>{0}</b> to <b>{1}</b> cannot be submitted. "
+                "Dates on or before <b>{2}</b> are locked. "
+                "That payroll period is locked. Please contact HR."
+            ).format(from_d.strftime("%d-%b-%Y"), end_d.strftime("%d-%b-%Y"), threshold_str)
         frappe.throw(msg, title=_("Payroll Period Locked"))
