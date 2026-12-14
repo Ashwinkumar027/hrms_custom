@@ -96,10 +96,33 @@ def _get_home_checkin_summary(employee: str | None) -> dict:
     latest = frappe.db.get_value(
         "Employee Checkin",
         {"employee": employee},
-        ["log_type", "time", "custom_validated_shift_location", "shift", "device_id"],
+        ["name", "employee", "log_type", "time", "custom_validated_shift_location", "shift", "device_id", "custom_auto_closed"],
         order_by="time desc",
         as_dict=True,
     )
+    if (
+        latest
+        and latest.log_type == "IN"
+        and not cint(latest.get("custom_auto_closed"))
+        and latest.get("shift")
+        and not frappe.db.get_single_value("HR Settings", "custom_disable_checkout_window_guard")
+    ):
+        try:
+            from hrms_custom.tasks.auto_close_stale_checkins import _close_if_window_passed
+
+            _close_if_window_passed(latest, commit=not frappe.flags.in_test)
+            latest = frappe.db.get_value(
+                "Employee Checkin",
+                {"employee": employee},
+                ["name", "employee", "log_type", "time", "custom_validated_shift_location", "shift", "device_id", "custom_auto_closed"],
+                order_by="time desc",
+                as_dict=True,
+            )
+        except Exception:
+            frappe.log_error(
+                title=f"PWA auto-close stale checkin failed: {latest.name}",
+                message=frappe.get_traceback(),
+            )
     location = ""
     if latest and latest.get("custom_validated_shift_location"):
         location = latest.custom_validated_shift_location

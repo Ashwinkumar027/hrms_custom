@@ -38,7 +38,7 @@ def execute():
             )
 
 
-def _close_if_window_passed(log):
+def _close_if_window_passed(log, commit=True):
     shift = frappe.db.get_value(
         "Shift Type",
         log.shift,
@@ -83,9 +83,11 @@ def _close_if_window_passed(log):
     out_doc.employee = log.employee
     out_doc.log_type = "OUT"
     out_doc.time = cutoff
+    out_doc.shift = log.shift
     out_doc.custom_auto_closed = 1
     out_doc.skip_auto_attendance = 0
     out_doc.flags.ignore_permissions = True
     out_doc.insert()
 
-    frappe.db.commit()
+    if commit:
+        frappe.db.commit()

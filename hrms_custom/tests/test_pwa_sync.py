@@ -716,3 +716,33 @@ class TestPwaSyncAndOverhaul(IntegrationTestCase):
         self.assertEqual(page2["days"][0]["date"], "2026-12-09")
         self.assertEqual(page2["days"][0]["punch_count"], 2)
         self.assertEqual(page2["days"][0]["span_label"], "8h 00m")
+
+    def test_home_checkin_summary_auto_closes_past_cutoff_in(self):
+        from frappe.utils import add_days, today
+        from hrms_custom.api.pwa_sync import get_pwa_sync_stamp
+
+        frappe.set_user("Administrator")
+        past_day = str(add_days(today(), -2))
+        ck = frappe.get_doc({
+            "doctype": "Employee Checkin",
+            "employee": self.emp_emp,
+            "log_type": "IN",
+            "time": f"{past_day} 09:00:00",
+            "shift": TEST_SHIFT_GRACE,
+        })
+        ck.flags.ignore_validate = True
+        ck.insert(ignore_permissions=True)
+
+        frappe.set_user(self.emp_user)
+        res = get_pwa_sync_stamp()
+        summary = res["home_checkin_summary"]
+        self.assertEqual(summary["last_log_type"], "OUT")
+
+        auto_out = frappe.db.get_value(
+            "Employee Checkin",
+            {"employee": self.emp_emp, "log_type": "OUT", "custom_auto_closed": 1},
+            ["name", "time", "custom_auto_closed"],
+            as_dict=True,
+        )
+        self.assertIsNotNone(auto_out)
+        self.assertEqual(auto_out.custom_auto_closed, 1)

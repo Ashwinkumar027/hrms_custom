@@ -15,7 +15,7 @@ from hrms.hr.utils import get_distance_between_coordinates
 class MultiLocationEmployeeCheckin(EmployeeCheckin):
 
     def validate_shift_assigned(self):
-        if not self.employee:
+        if not self.employee or getattr(self, "custom_auto_closed", 0):
             return
         has_sa = frappe.db.exists(
             "Shift Assignment",
