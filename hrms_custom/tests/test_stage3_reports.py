@@ -695,3 +695,95 @@ class TestStage3Reports(IntegrationTestCase):
         self.assertIn(ev_in.name, names)
         self.assertIn(ev_out_valid.name, names)
         self.assertNotIn(ev_out_too_late.name, names)
+
+    def test_14_checkin_summary_arrival_checkout_attendance_labels(self):
+        # 1. 2026-12-01: Missing Check-in + Regular Checkout -> Arrival: Missing In, Checkout: Regular (status Missing Check-in + check_out present)
+        self._make_checkin(self.emp1, "OUT", "2026-12-01 18:00:00", shift=None, location=LOC_1)
+
+        # 2. 2026-12-02: Late Check-in (09:45) with shift=None -> resolved from emp1 default_shift/Shift Assignment -> Late LOP, plus Half-Day LOP & Pending Regularization
+        self._make_checkin(self.emp1, "IN", "2026-12-02 09:45:00", shift=None, location=LOC_1)
+        self._make_checkin(self.emp1, "OUT", "2026-12-02 18:00:00", shift=None, location=LOC_1)
+        self._make_att(self.emp1, "2026-12-02", status="Half Day", half_day_status="Present", custom_late_lop_applied=1)
+        ar_pnd = frappe.get_doc({
+            "doctype": "Attendance Request",
+            "employee": self.emp1,
+            "reason": "Regularization",
+            "from_date": "2026-12-02",
+            "to_date": "2026-12-02",
+            "explanation": "Pending reg",
+            "company": TEST_COMPANY,
+        })
+        ar_pnd.flags.ignore_validate = True
+        ar_pnd.insert(ignore_permissions=True)
+
+        # 3. 2026-12-03: Approved Regularization overrides prior late_lop flag
+        self._make_checkin(self.emp1, "IN", "2026-12-03 09:50:00", shift=SHIFT_DAY, location=LOC_1)
+        self._make_checkin(self.emp1, "OUT", "2026-12-03 18:00:00", shift=SHIFT_DAY, location=LOC_1)
+        self._make_att(self.emp1, "2026-12-03", status="Present", custom_late_lop_applied=1)
+        ar_app = frappe.get_doc({
+            "doctype": "Attendance Request",
+            "employee": self.emp1,
+            "reason": "Regularization",
+            "from_date": "2026-12-03",
+            "to_date": "2026-12-03",
+            "explanation": "Approved reg",
+            "company": TEST_COMPANY,
+        })
+        ar_app.flags.ignore_validate = True
+        ar_app.insert(ignore_permissions=True)
+        ar_app.db_set("workflow_state", "Approved")
+        ar_app.db_set("docstatus", 1)
+
+        # 4. 2026-12-04: Unmarked + Pending Late In request -> Late In (Pending)
+        self._make_checkin(self.emp1, "IN", "2026-12-04 09:20:00", shift=SHIFT_DAY, location=LOC_1)
+        self._make_checkin(self.emp1, "OUT", "2026-12-04 18:00:00", shift=SHIFT_DAY, location=LOC_1)
+        ar_li = frappe.get_doc({
+            "doctype": "Attendance Request",
+            "employee": self.emp1,
+            "reason": "Late In",
+            "from_date": "2026-12-04",
+            "to_date": "2026-12-04",
+            "explanation": "Late in pending",
+            "company": TEST_COMPANY,
+        })
+        ar_li.flags.ignore_validate = True
+        ar_li.insert(ignore_permissions=True)
+
+        # 5. 2026-12-05: Auto-closed checkout + Missing Out LOP
+        self._make_checkin(self.emp1, "IN", "2026-12-05 09:00:00", shift=SHIFT_DAY, location=LOC_1)
+        self._make_checkin(self.emp1, "OUT", "2026-12-05 19:00:00", shift=SHIFT_DAY, auto_closed=1)
+        self._make_att(self.emp1, "2026-12-05", status="Half Day", half_day_status="Present", custom_absent_due_to_missing_checkout=1)
+
+        # 6. 2026-12-06: Paid Half-Day Leave + Grace Used
+        self._make_checkin(self.emp1, "IN", "2026-12-06 09:20:00", shift=SHIFT_DAY, location=LOC_1)
+        self._make_checkin(self.emp1, "OUT", "2026-12-06 14:00:00", shift=SHIFT_DAY, location=LOC_1)
+        self._make_att(self.emp1, "2026-12-06", status="Half Day", half_day_status="Present", leave_type="Casual Leave", working_hours=5.0, custom_late_grace_used=1)
+
+        cols, data, _, _ = checkin_summary_execute(frappe._dict({
+            "start_date": "2026-12-01",
+            "end_date": "2026-12-06",
+            "company": TEST_COMPANY,
+            "employee": self.emp1,
+        }))
+        col_widths = {c["fieldname"]: c["width"] for c in cols}
+        self.assertGreaterEqual(col_widths["attendance_status"], 175)
+
+        by_date = {str(r["log_date"]): r for r in data}
+        self.assertEqual(by_date["2026-12-01"]["arrival_status"], "Missing In")
+        self.assertEqual(by_date["2026-12-01"]["status"], "Missing Check-in")
+        self.assertEqual(by_date["2026-12-01"]["check_out"], "18:00")
+        self.assertEqual(by_date["2026-12-01"]["attendance_status"], "Unmarked")
+
+        self.assertEqual(by_date["2026-12-02"]["arrival_status"], "Late LOP")
+        self.assertEqual(by_date["2026-12-02"]["attendance_status"], "Half-Day LOP · Regularization (Pending)")
+
+        self.assertEqual(by_date["2026-12-03"]["arrival_status"], "Regularized")
+        self.assertEqual(by_date["2026-12-03"]["attendance_status"], "Regularized")
+
+        self.assertEqual(by_date["2026-12-04"]["attendance_status"], "Late In (Pending)")
+
+        self.assertEqual(by_date["2026-12-05"]["auto_closed"], "AUTO")
+        self.assertEqual(by_date["2026-12-05"]["attendance_status"], "Missing Out (LOP)")
+
+        self.assertEqual(by_date["2026-12-06"]["arrival_status"], "Grace Used")
+        self.assertEqual(by_date["2026-12-06"]["attendance_status"], "Half-Day (Casual Leave) + Absent")

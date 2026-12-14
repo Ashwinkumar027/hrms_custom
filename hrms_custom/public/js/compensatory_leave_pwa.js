@@ -1203,11 +1203,19 @@
 		syncRequestsPanel();
 	}
 
+	function isGuestOrLogin() {
+		if (window.location && window.location.pathname && window.location.pathname.indexOf("/hrms/login") !== -1) return true;
+		var m = document.cookie.match(/(?:^|; )user_id=([^;]*)/);
+		var u = m ? decodeURIComponent(m[1]) : "";
+		return !u || u === "Guest";
+	}
+
 	var scanPending = null;
 	function scheduleScan() {
 		if (scanPending) return;
 		scanPending = requestAnimationFrame(function () {
 			scanPending = null;
+			if (isGuestOrLogin()) return;
 			scan();
 		});
 	}
@@ -1229,7 +1237,9 @@
 
 	observer.observe(document.body, { subtree: true, childList: true });
 
-	fetchCompensatoryLeaveTypes();
+	if (!isGuestOrLogin()) {
+		fetchCompensatoryLeaveTypes();
+	}
 	scheduleScan();
 	document.addEventListener("visibilitychange", function () {
 		if (!document.hidden) {

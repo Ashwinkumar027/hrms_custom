@@ -60,7 +60,15 @@
 		return window.csrf_token || (window.frappe && window.frappe.csrf_token) || "";
 	}
 
+	function isGuestOrLogin() {
+		if (window.location && window.location.pathname && window.location.pathname.indexOf("/hrms/login") !== -1) return true;
+		var m = document.cookie.match(/(?:^|; )user_id=([^;]*)/);
+		var u = m ? decodeURIComponent(m[1]) : "";
+		return !u || u === "Guest";
+	}
+
 	function checkManagerStatus(callback) {
+		if (isGuestOrLogin()) return;
 		if (isManager !== null) {
 			window.aionionIsTeamManager = isManager;
 			if (callback) callback(isManager);
@@ -965,6 +973,7 @@
 	});
 
 	function scan() {
+		if (isGuestOrLogin()) return;
 		checkManagerStatus(function (isMgr) {
 			if (isMgr) {
 				ensureQuickLink();

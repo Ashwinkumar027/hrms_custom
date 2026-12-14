@@ -2,8 +2,6 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, add_to_date, cint, flt, format_date, get_datetime, getdate, today
 from hrms_custom.hrms_custom.report.consolidated_attendance_sheet.consolidated_attendance_sheet import (
-    KNOWN_LEAVE_CODES,
-    REQUEST_REASON_MAP,
     _get_downward_chain,
     _get_holiday_maps,
 )
@@ -28,9 +26,9 @@ def get_columns():
         {"label": _("Check In"), "fieldname": "check_in", "fieldtype": "Data", "width": 95, "align": "center"},
         {"label": _("Check Out"), "fieldname": "check_out", "fieldtype": "Data", "width": 95, "align": "center"},
         {"label": _("Working Hours"), "fieldname": "working_hours", "fieldtype": "Data", "width": 110, "align": "center"},
-        {"label": _("Arrival Status"), "fieldname": "arrival_status", "fieldtype": "Data", "width": 120, "align": "center"},
-        {"label": _("Checkout Type"), "fieldname": "auto_closed", "fieldtype": "Data", "width": 120, "align": "center"},
-        {"label": _("Attendance Status"), "fieldname": "attendance_status", "fieldtype": "Data", "width": 130, "align": "center"},
+        {"label": _("Arrival Status"), "fieldname": "arrival_status", "fieldtype": "Data", "width": 130, "align": "center"},
+        {"label": _("Checkout Type"), "fieldname": "auto_closed", "fieldtype": "Data", "width": 130, "align": "center"},
+        {"label": _("Attendance Status"), "fieldname": "attendance_status", "fieldtype": "Data", "width": 175, "align": "center"},
         {"label": _("Check-in GPS"), "fieldname": "check_in_lat_long", "fieldtype": "Data", "width": 145},
         {"label": _("Check-out GPS"), "fieldname": "check_out_lat_long", "fieldtype": "Data", "width": 145},
         {"label": _("Shift"), "fieldname": "shift", "fieldtype": "Link", "options": "Shift Type", "width": 130},
@@ -171,6 +169,35 @@ def get_data(filters):
     )
 
     shift_names = {l.shift for l in logs if l.shift}
+    # Preload Shift Assignments and Employee default_shift for logs missing Employee Checkin.shift
+    sa_rows = frappe.get_all(
+        "Shift Assignment",
+        filters={
+            "employee": ["in", emp_ids],
+            "docstatus": 1,
+            "start_date": ["<=", end_date],
+        },
+        fields=["employee", "shift_type", "start_date", "end_date"],
+        order_by="start_date desc",
+    )
+    sa_by_emp = {}
+    for sa in sa_rows:
+        if sa.shift_type:
+            shift_names.add(sa.shift_type)
+            sa_by_emp.setdefault(sa.employee, []).append(sa)
+
+    emp_default_shifts = {
+        r.name: r.default_shift
+        for r in frappe.get_all(
+            "Employee",
+            filters={"name": ["in", emp_ids]},
+            fields=["name", "default_shift"],
+        )
+        if r.default_shift
+    }
+    for dsh in emp_default_shifts.values():
+        shift_names.add(dsh)
+
     shift_meta = _resolve_shift_cutoffs(shift_names)
 
     grouped = {}
@@ -312,6 +339,13 @@ def get_data(filters):
             working_hours = f"{total_secs // 3600}h {(total_secs % 3600) // 60:02d}m"
 
         shift = (first_in.shift if first_in and first_in.shift else (last_out.shift if last_out else "")) or ""
+        if not shift:
+            for sa in sa_by_emp.get(employee, []):
+                if getdate(sa.start_date) <= log_date and (not sa.end_date or getdate(sa.end_date) >= log_date):
+                    shift = sa.shift_type
+                    break
+        if not shift:
+            shift = emp_default_shifts.get(employee, "")
         att = att_map.get((employee, log_date))
         arrival_status = _compute_arrival_status(first_in, log_date, shift, shift_meta, att, approved_ar_map.get((employee, log_date)))
         attendance_status = _compute_attendance_badge(att, approved_ar_map.get((employee, log_date)), pending_ar_map.get((employee, log_date)))
@@ -341,18 +375,19 @@ def get_data(filters):
 
 
 def _compute_arrival_status(first_in, log_date, shift, shift_meta, att, approved_reason):
+    if att and cint(att.custom_permission_regularized) == 1 and (att.custom_permission_type or "").lower() == "late in":
+        return "Regularized"
+    if (approved_reason or "").strip().lower() in ("regularization", "late in", "on duty", "work from home"):
+        return "Regularized"
+
+    if not first_in:
+        return "Missing In"
+
     if att:
         if cint(att.custom_late_lop_applied) == 1:
             return "Late LOP"
         if cint(att.custom_late_grace_used) == 1:
             return "Grace Used"
-        if cint(att.custom_permission_regularized) == 1 and (att.custom_permission_type or "").lower() == "late in":
-            return "Regularized"
-        if (approved_reason or "").strip().lower() == "regularization":
-            return "Regularized"
-
-    if not first_in:
-        return ""
 
     st = shift_meta.get(shift)
     if not st or not st["enable_late"]:
@@ -370,36 +405,47 @@ def _compute_arrival_status(first_in, log_date, shift, shift_meta, att, approved
 
 
 def _compute_attendance_badge(att, approved_reason, pending_reason):
-    if pending_reason:
-        r_code = REQUEST_REASON_MAP.get(pending_reason.strip().lower(), pending_reason.strip().upper())
-        return f"{r_code}-PND"
     if not att:
+        if pending_reason:
+            return f"{pending_reason.strip()} (Pending)"
+        if approved_reason:
+            return f"{approved_reason.strip()} (Approved)"
         return "Unmarked"
+
     if cint(att.custom_absent_due_to_missing_checkout) == 1 and att.status in ("Half Day", "Absent"):
-        return "M(CO)"
-    if att.status == "Half Day":
+        base = "Missing Out (LOP)" if att.status == "Half Day" else "Missing Out (Absent)"
+    elif att.status == "Half Day":
         if att.leave_type:
             low = att.leave_type.strip().lower()
             if "loss of pay" in low or "without pay" in low:
-                return "HD/LOP"
-            l_code = KNOWN_LEAVE_CODES.get(low, att.leave_type.strip().upper()[:4])
-            return f"HD/{l_code}+A" if att.half_day_status == "Absent" else f"HD/{l_code}"
-        if cint(att.custom_late_lop_applied) == 1:
-            return "HD/LOP"
-        return "HD/P" if att.half_day_status == "Present" else "HD/A"
-    if att.status == "On Leave":
+                base = "Half-Day LOP"
+            else:
+                base = f"Half-Day ({att.leave_type}) + Absent" if att.half_day_status == "Absent" else f"Half-Day ({att.leave_type})"
+        elif cint(att.custom_late_lop_applied) == 1:
+            base = "Half-Day LOP"
+        else:
+            base = "Half-Day (Present)" if att.half_day_status == "Present" else "Half-Day (Absent)"
+    elif att.status == "On Leave":
         low = (att.leave_type or "").strip().lower()
-        return KNOWN_LEAVE_CODES.get(low, (att.leave_type or "L").strip().upper()[:4])
-    if att.status == "Absent":
-        return "A"
-    g = "(G)" if cint(att.custom_late_grace_used) == 1 else ""
-    if approved_reason:
-        r_code = REQUEST_REASON_MAP.get(approved_reason.strip().lower(), "")
-        if r_code:
-            return f"{r_code}{g}"
-    if att.status == "Work From Home":
-        return "WFH"
-    return f"P{g}"
+        base = "Leave Without Pay" if ("loss of pay" in low or "without pay" in low) else (att.leave_type or "On Leave")
+    elif att.status == "Absent":
+        base = "Absent"
+    elif att.status == "Work From Home":
+        base = "Work From Home"
+    else:
+        app_low = (approved_reason or "").strip().lower()
+        if app_low == "on duty":
+            base = "On Duty"
+        elif app_low == "regularization":
+            base = "Regularized"
+        elif cint(att.custom_late_grace_used) == 1:
+            base = "Present (Grace)"
+        else:
+            base = "Present"
+
+    if pending_reason and att.status in ("Absent", "Half Day"):
+        return f"{base} · {pending_reason.strip()} (Pending)"
+    return base
 
 
 def _get_kpi_summary_html(data):
