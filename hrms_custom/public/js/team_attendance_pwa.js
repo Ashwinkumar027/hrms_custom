@@ -68,7 +68,11 @@
 	}
 
 	function checkManagerStatus(callback) {
-		if (isGuestOrLogin()) return;
+		if (isGuestOrLogin()) {
+			isManager = null;
+			window.aionionIsTeamManager = false;
+			return;
+		}
 		if (isManager !== null) {
 			window.aionionIsTeamManager = isManager;
 			if (callback) callback(isManager);
@@ -973,7 +977,13 @@
 	});
 
 	function scan() {
-		if (isGuestOrLogin()) return;
+		if (isGuestOrLogin()) {
+			isManager = null;
+			window.aionionIsTeamManager = false;
+			attendanceData = null;
+			treeData = null;
+			return;
+		}
 		checkManagerStatus(function (isMgr) {
 			if (isMgr) {
 				ensureQuickLink();

@@ -1193,6 +1193,9 @@
 	});
 
 	function scan() {
+		if (!compensatoryLeaveTypes && !isLeaveTypeFetchPending) {
+			fetchCompensatoryLeaveTypes();
+		}
 		ensureQuickLink();
 		if (window.location.hash === "#compensatory-leave-request") {
 			var page = document.getElementById("compensatory-leave-page-container");
@@ -1215,7 +1218,11 @@
 		if (scanPending) return;
 		scanPending = requestAnimationFrame(function () {
 			scanPending = null;
-			if (isGuestOrLogin()) return;
+			if (isGuestOrLogin()) {
+				sessionEmployee = null;
+				compensatoryLeaveTypes = null;
+				return;
+			}
 			scan();
 		});
 	}

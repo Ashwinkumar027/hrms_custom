@@ -2035,7 +2035,17 @@
 		scanQueued = false;
 		applyAionionBranding();
 		handleInstallPromptDismissal();
-		if (isLoginRoute()) return;
+		if (isLoginRoute()) {
+			cachedEmpInfo = null;
+			teamReqData = null;
+			attCycleData = null;
+			checkinHistoryDays = [];
+			checkinHistoryLoadedOnce = false;
+			hasNewUpdates = false;
+			latestSummary = null;
+			currentStamp = null;
+			return;
+		}
 
 		ensureHeaderSyncButton();
 		polishQuickLinks();
