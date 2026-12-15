@@ -1,3 +1,4 @@
+from unittest.mock import patch
 import frappe
 from frappe.tests.classes.integration_test_case import IntegrationTestCase
 from frappe.utils import get_datetime, getdate
@@ -12,6 +13,16 @@ class TestStage3Phase2(IntegrationTestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        _orig_get_single_value = frappe.db.get_single_value
+
+        def _no_geo(doctype, fieldname, *args, **kwargs):
+            if doctype == "HR Settings" and fieldname == "allow_geolocation_tracking":
+                return 0
+            return _orig_get_single_value(doctype, fieldname, *args, **kwargs)
+
+        cls._geo_patch = patch.object(frappe.db, "get_single_value", side_effect=_no_geo)
+        cls._geo_patch.start()
+        cls.addClassCleanup(cls._geo_patch.stop)
         frappe.set_user("Administrator")
 
         cls.tag = "S3P2"

@@ -108,7 +108,11 @@
 			});
 	}
 
+	var attFetchSeq = 0;
+	var treeFetchSeq = 0;
+
 	function fetchAttendanceData(dateStr, callback) {
+		var mySeq = ++attFetchSeq;
 		isLoading = true;
 		loadError = null;
 		renderPageContent();
@@ -123,6 +127,7 @@
 		})
 			.then(function (res) { return res.json(); })
 			.then(function (data) {
+				if (mySeq !== attFetchSeq) return;
 				isLoading = false;
 				if (data && data.message) {
 					attendanceData = data.message;
@@ -134,6 +139,7 @@
 				if (callback) callback();
 			})
 			.catch(function () {
+				if (mySeq !== attFetchSeq) return;
 				isLoading = false;
 				loadError = "Failed to connect to server.";
 				renderPageContent();
@@ -141,6 +147,7 @@
 	}
 
 	function fetchTreeData(dateStr) {
+		var mySeq = ++treeFetchSeq;
 		isTreeLoading = true;
 		treeError = null;
 		renderPageContent();
@@ -155,6 +162,7 @@
 		})
 			.then(function (res) { return res.json(); })
 			.then(function (data) {
+				if (mySeq !== treeFetchSeq) return;
 				isTreeLoading = false;
 				if (data && data.message) {
 					treeData = data.message;
@@ -165,6 +173,7 @@
 				renderPageContent();
 			})
 			.catch(function () {
+				if (mySeq !== treeFetchSeq) return;
 				isTreeLoading = false;
 				treeError = "Failed to connect to server.";
 				renderPageContent();

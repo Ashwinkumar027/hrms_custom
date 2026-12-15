@@ -357,13 +357,16 @@ def get_team_attendance_status(date=None):
 
         shift_name = emp_shift_map.get(emp_id) or emp.default_shift or "GENERAL SHIFT"
         st_obj = shift_type_map.get(shift_name)
-        start_time_delta = st_obj.start_time if (st_obj and st_obj.start_time) else timedelta(hours=9)
+        start_time_delta = st_obj.start_time if (st_obj and st_obj.start_time is not None) else timedelta(hours=9)
         expected_start_dt = datetime.combine(target_date, datetime.min.time()) + start_time_delta
         expected_time_str = _format_time_str(start_time_delta)
 
-        first_in = next((ck for ck in emp_ckins if ck.log_type == "IN"), None)
-        if not first_in and emp_ckins:
-            first_in = emp_ckins[0]
+        # Exclude morning OUT punches belonging to yesterday's night shift, and never promote OUT to first_in
+        day_ckins = [
+            ck for ck in emp_ckins
+            if not (ck.get("shift_start") and getdate(ck.shift_start) != target_date)
+        ]
+        first_in = next((ck for ck in day_ckins if ck.log_type == "IN"), None)
 
         # Case A: Checkin exists -> On Time or Late In (respecting enable_late_entry_marking == 0)
         if first_in:
@@ -390,7 +393,7 @@ def get_team_attendance_status(date=None):
             grace_mins = cint(getattr(ck_st_obj, "late_entry_grace_period", 0))
             grace_cutoff_dt = shift_start_dt + timedelta(minutes=grace_mins)
 
-            if checkin_time <= grace_cutoff_dt:
+            if checkin_time < grace_cutoff_dt:
                 result_employees.append({
                     **base_info,
                     "category": "On Time",
@@ -446,7 +449,7 @@ def get_team_attendance_status(date=None):
             grace_mins = cint(getattr(att_st_obj, "late_entry_grace_period", 0))
             grace_cutoff_dt = expected_start_dt + timedelta(minutes=grace_mins)
 
-            if checkin_dt <= grace_cutoff_dt:
+            if checkin_dt < grace_cutoff_dt:
                 result_employees.append({
                     **base_info,
                     "category": "On Time",
@@ -623,25 +626,30 @@ def get_team_member_checkin_day(employee, date=None):
     alloc_records = get_leave_allocation_records(employee, target_date) or {}
 
     leave_balances = []
-    for leave_type, alloc in alloc_records.items():
-        if leave_type in lwp_types:
-            continue
-        rem = get_leave_balance_on(
-            employee,
-            leave_type,
-            target_date,
-            to_date=alloc.to_date,
-            consider_all_leaves_in_the_allocation_period=True,
-        )
-        taken = get_leaves_for_period(employee, leave_type, alloc.from_date, alloc.to_date) * -1
-        pending = get_leaves_pending_approval_for_period(employee, leave_type, alloc.from_date, alloc.to_date)
-        leave_balances.append({
-            "leave_type": leave_type,
-            "total_allocated": flt(alloc.total_leaves_allocated, precision),
-            "leaves_taken": flt(taken, precision),
-            "leaves_pending_approval": flt(pending, precision),
-            "remaining_leaves": flt(rem, precision),
-        })
+    prev_ignore_perms = getattr(frappe.flags, "ignore_permissions", False)
+    frappe.flags.ignore_permissions = True
+    try:
+        for leave_type, alloc in alloc_records.items():
+            if leave_type in lwp_types:
+                continue
+            rem = get_leave_balance_on(
+                employee,
+                leave_type,
+                target_date,
+                to_date=alloc.to_date,
+                consider_all_leaves_in_the_allocation_period=True,
+            )
+            taken = get_leaves_for_period(employee, leave_type, alloc.from_date, alloc.to_date) * -1
+            pending = get_leaves_pending_approval_for_period(employee, leave_type, alloc.from_date, alloc.to_date)
+            leave_balances.append({
+                "leave_type": leave_type,
+                "total_allocated": flt(alloc.total_leaves_allocated, precision),
+                "leaves_taken": flt(taken, precision),
+                "leaves_pending_approval": flt(pending, precision),
+                "remaining_leaves": flt(rem, precision),
+            })
+    finally:
+        frappe.flags.ignore_permissions = prev_ignore_perms
 
     leave_balances.sort(key=lambda x: x["leave_type"])
     data["leave_balances"] = leave_balances

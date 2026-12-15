@@ -224,6 +224,8 @@ has_permission = {
     "TA Reimbursement Claim": "hrms_custom.permissions.ta_reimbursement_claim.has_permission",
     "Employee Agreement": "hrms_custom.permissions.employee_agreement.has_permission",
     "Compensatory Leave Request": "hrms_custom.permissions.compensatory_leave_request.has_permission",
+    "Attendance": "hrms_custom.permissions.attendance.has_permission",
+    "Attendance Request": "hrms_custom.permissions.attendance_request.has_permission",
 }
 
 scheduler_events = {
@@ -244,9 +246,6 @@ scheduler_events = {
     },
     "daily": [
         "hrms_custom.hrms_custom.utils.document_alerts.send_document_alerts"
-    ],
-    "monthly": [
-        "hrms_custom.hrms_custom.utils.late_lop_processor.process_late_deductions"
     ],
     "hourly": [
         "hrms_custom.tasks.auto_close_stale_checkins.execute",
@@ -290,13 +289,21 @@ doc_events = {
     },
     "Leave Application": {
         "validate": "hrms_custom.hrms_custom.utils.attendance_lock.check_leave_application_lock",
+        "before_submit": "hrms_custom.hrms_custom.utils.attendance_lock.check_leave_application_lock",
+        "before_cancel": "hrms_custom.hrms_custom.utils.attendance_lock.check_leave_application_cancel_lock",
     },
     "Attendance Request": {
         "validate": "hrms_custom.hrms_custom.utils.attendance_lock.check_attendance_request_lock",
+        "before_submit": "hrms_custom.hrms_custom.utils.attendance_lock.check_attendance_request_lock",
+        "before_cancel": "hrms_custom.hrms_custom.utils.attendance_lock.check_attendance_request_cancel_lock",
     },
     "Compensatory Leave Request": {
         "validate": "hrms_custom.hrms_custom.utils.attendance_lock.check_compensatory_leave_request_lock",
-        "before_submit": "hrms_custom.overrides.compensatory_leave_request.validate_self_approval",
+        "before_submit": [
+            "hrms_custom.overrides.compensatory_leave_request.validate_self_approval",
+            "hrms_custom.hrms_custom.utils.attendance_lock.check_compensatory_leave_request_lock",
+        ],
+        "before_cancel": "hrms_custom.hrms_custom.utils.attendance_lock.check_compensatory_leave_request_cancel_lock",
     },
     "Employee Registration Form": {
         "on_update": "hrms_custom.hrms_custom.utils.form_fill_tracking.increment_fill_count"

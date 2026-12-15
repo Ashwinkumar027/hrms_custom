@@ -128,20 +128,55 @@ def _resolve_shift_info(employee, date_obj, att_shift=None):
     window_end = end_dt + timedelta(minutes=after_mins)
     grace_mins = cint(st.late_entry_grace_period) if st.late_entry_grace_period is not None else 16
     lop_mins = cint(st.custom_late_entry_grace_day_time_limit) if st.custom_late_entry_grace_day_time_limit is not None else 31
+    grace_cutoff_dt = start_dt + timedelta(minutes=grace_mins)
+    lop_cutoff_dt = start_dt + timedelta(minutes=lop_mins)
     return {
         "name": st.name,
         "start_time": _fmt_hms(st.start_time),
         "end_time": _fmt_hms(st.end_time),
         "is_night": is_night,
+        "shift_start_dt": start_dt,
         "window_start": window_start,
         "window_end": window_end,
         "enable_late_entry_marking": cint(st.enable_late_entry_marking),
-        "grace_cutoff": (start_dt + timedelta(minutes=grace_mins)).strftime("%H:%M"),
-        "lop_cutoff": (start_dt + timedelta(minutes=lop_mins)).strftime("%H:%M"),
+        "grace_cutoff": grace_cutoff_dt.strftime("%H:%M"),
+        "lop_cutoff": lop_cutoff_dt.strftime("%H:%M"),
+        "grace_cutoff_dt": grace_cutoff_dt,
+        "lop_cutoff_dt": lop_cutoff_dt,
         "max_grace_days": cint(st.custom_late_entry_grace_days) if st.custom_late_entry_grace_days is not None else 5,
         "full_day_threshold": flt(st.working_hours_threshold_for_half_day),
         "half_day_threshold": flt(st.working_hours_threshold_for_absent),
     }
+
+
+def is_authorized_attendance_viewer(employee: str, user: str | None = None) -> bool:
+    """Return True if user is Administrator, HR/System Manager, self, leave_approver, or upward reports_to manager."""
+    user = user or frappe.session.user
+    if not user or user == "Guest" or not employee:
+        return False
+    if user == "Administrator":
+        return True
+    roles = set(frappe.get_roles(user))
+    if roles & {"HR Manager", "HR User", "System Manager"}:
+        return True
+
+    emp_row = frappe.db.get_value("Employee", employee, ["user_id", "leave_approver", "reports_to"], as_dict=True)
+    if not emp_row:
+        return False
+    if emp_row.user_id == user or emp_row.leave_approver == user:
+        return True
+
+    visited = {employee}
+    cur_mgr = emp_row.reports_to
+    while cur_mgr and cur_mgr not in visited:
+        visited.add(cur_mgr)
+        mgr_row = frappe.db.get_value("Employee", cur_mgr, ["user_id", "reports_to"], as_dict=True)
+        if not mgr_row:
+            break
+        if mgr_row.user_id == user:
+            return True
+        cur_mgr = mgr_row.reports_to
+    return False
 
 
 @frappe.whitelist()
@@ -157,7 +192,7 @@ def get_checkin_log(employee, date):
 
     if not frappe.has_permission("Employee Checkin", "read"):
         frappe.throw(_("Not permitted to view Employee Checkin"), frappe.PermissionError)
-    if not frappe.has_permission("Employee", "read", employee):
+    if not is_authorized_attendance_viewer(employee):
         frappe.throw(_("Not permitted to view records for this employee"), frappe.PermissionError)
 
     return _build_checkin_log_data(employee, date_obj)
@@ -510,6 +545,7 @@ def _build_checkin_log_data(employee, date_obj):
         "attendance_name": att.name if att else None,
         "attendance_request": (att.custom_attendance_request or att.attendance_request) if att else None,
         "first_in": in_str,
+        "first_in_dt": get_datetime(first_in.time) if first_in else (get_datetime(att.in_time) if (att and att.in_time) else None),
         "last_out": out_str,
         "last_out_auto_closed": last_out_auto,
         "total_duration": total_duration,
@@ -576,6 +612,7 @@ def _build_day_explanation(
         return " ".join(parts), {"label": "1.0 Payable (Paid Leave)", "tone": "blue"}
 
     if att.status == "Half Day":
+        has_half_ar = any(r.get("reason") in ("Regularization", "On Duty") for r in approved_reqs)
         if is_missing_co:
             parts.append("Missing final check-out triggered 0.5 Half-Day LOP.")
             impact = {"label": "0.5 Payable · 0.5 LOP", "tone": "red"}
@@ -585,13 +622,18 @@ def _build_day_explanation(
             else:
                 parts.append(f"Late arrival consumed all {max_grace}/{max_grace} cycle grace days -> 0.5 Half-Day LOP.")
             impact = {"label": "0.5 Payable · 0.5 LOP", "tone": "red"}
+        elif has_half_ar and not att.leave_application:
+            parts.append("Request covers Half Day only; remaining half is unpaid/absent.")
+            impact = {"label": "0.5 Payable · 0.5 Absent/LOP", "tone": "amber"}
         elif att.leave_type:
-            is_lwp = "loss of pay" in att.leave_type.lower() or "without pay" in att.leave_type.lower()
+            is_lwp = bool(cint(frappe.db.get_value("Leave Type", att.leave_type, "is_lwp"))) or (
+                "loss of pay" in att.leave_type.lower() or "without pay" in att.leave_type.lower()
+            )
             if is_lwp:
                 if shift_info and shift_info["full_day_threshold"] > 0:
                     parts.append(f"Effective hours ({eff_dur_str or '0h'}) below full-day threshold ({shift_info['full_day_threshold']}h) -> 0.5 Half-Day LOP.")
                 impact = {"label": "0.5 Payable · 0.5 LOP", "tone": "red"}
-            elif att.half_day_status == "Absent":
+            elif att.half_day_status == "Absent" and not has_half_ar:
                 parts.append(f"Half-day {att.leave_type} approved, other half marked Absent.")
                 impact = {"label": "0.5 Paid Leave · 0.5 Absent", "tone": "amber"}
             else:

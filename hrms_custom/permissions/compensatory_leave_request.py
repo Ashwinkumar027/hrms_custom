@@ -44,7 +44,7 @@ def has_permission(doc, ptype="read", user=None):
         return True
 
     if isinstance(doc, str):
-        return ptype in ("read", "create")
+        return True
 
     if getattr(doc, "owner", None) == user:
         return True

@@ -103,10 +103,19 @@ def apply():
 			def custom_mas_execute(filters=None):
 				filters = frappe._dict(filters or {})
 				roles = frappe.get_roles()
-				if not any(r in roles for r in ("HR Manager", "HR User", "System Manager", "Administrator")):
-					employee = frappe.db.get_value("Employee", {"user_id": frappe.session.user}, "name")
-					if employee:
-						filters.employee = employee
+				if frappe.session.user != "Administrator" and not any(
+					r in roles for r in ("HR Manager", "HR User", "System Manager")
+				):
+					emp_rows = frappe.get_all(
+						"Employee",
+						filters={"user_id": frappe.session.user, "status": "Active"},
+						pluck="name",
+						order_by="date_of_joining desc, creation desc",
+						limit=1,
+					)
+					if not emp_rows:
+						frappe.throw("No active Employee record found for current user.", frappe.PermissionError)
+					filters.employee = emp_rows[0]
 				return mas_module._original_execute(filters)
 
 			mas_module.execute = custom_mas_execute

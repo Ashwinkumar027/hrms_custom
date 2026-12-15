@@ -188,7 +188,7 @@ def approve_compensatory_leave_request(docname: str, expected_modified: str | No
 
 
 @frappe.whitelist()
-def reject_compensatory_leave_request(docname: str, reason: str | None = None) -> dict:
+def reject_compensatory_leave_request(docname: str, reason: str | None = None, expected_modified: str | None = None) -> dict:
     if not docname:
         frappe.throw(_("Document name is mandatory"))
 
@@ -200,6 +200,12 @@ def reject_compensatory_leave_request(docname: str, reason: str | None = None) -
 
     if doc.docstatus != 0 or doc.custom_status in ("Rejected", "Cancelled", "Approved"):
         frappe.throw(_("This Compensatory Leave Request has already been processed."))
+
+    if expected_modified and str(doc.modified) != str(expected_modified):
+        frappe.throw(
+            _("This request was modified while you were reviewing it. Please refresh and try again."),
+            frappe.ValidationError,
+        )
 
     clean_reason = (reason or "").strip()
     doc.custom_status = "Rejected"

@@ -28,7 +28,6 @@ def get_columns():
         {"label": _("Working Hours"), "fieldname": "working_hours", "fieldtype": "Data", "width": 110, "align": "center"},
         {"label": _("Arrival Status"), "fieldname": "arrival_status", "fieldtype": "Data", "width": 130, "align": "center"},
         {"label": _("Checkout Type"), "fieldname": "auto_closed", "fieldtype": "Data", "width": 130, "align": "center"},
-        {"label": _("Attendance Status"), "fieldname": "attendance_status", "fieldtype": "Data", "width": 175, "align": "center"},
         {"label": _("Check-in GPS"), "fieldname": "check_in_lat_long", "fieldtype": "Data", "width": 145},
         {"label": _("Check-out GPS"), "fieldname": "check_out_lat_long", "fieldtype": "Data", "width": 145},
         {"label": _("Shift"), "fieldname": "shift", "fieldtype": "Link", "options": "Shift Type", "width": 130},
@@ -137,8 +136,14 @@ def _resolve_shift_cutoffs(shift_names):
 
 
 def get_data(filters):
+    if not filters.get("start_date") or not filters.get("end_date"):
+        frappe.throw(_("Start Date and End Date are required."))
     start_date = getdate(filters.get("start_date"))
     end_date = getdate(filters.get("end_date"))
+    if start_date > end_date:
+        frappe.throw(_("Start Date cannot be greater than End Date."))
+    if (end_date - start_date).days + 1 > 90:
+        frappe.throw(_("Please set a date range of 90 days or less."))
 
     employee_map = get_employees(filters, start_date=start_date, end_date=end_date)
     if not employee_map:
@@ -205,9 +210,17 @@ def get_data(filters):
         shift_date = getdate(log.shift_start) if log.shift_start else getdate(log.time)
         # Night-shift fallback when shift_start is NULL: early-morning OUT (< 12:00) on overnight shift with no IN on shift_date
         if not log.shift_start and log.log_type == "OUT" and log.time.hour < 12:
-            st = shift_meta.get(log.shift or "")
+            prev_day = add_days(shift_date, -1)
+            eff_shift = log.shift or ""
+            if not eff_shift:
+                for sa in sa_by_emp.get(log.employee, []):
+                    if getdate(sa.start_date) <= prev_day and (not sa.end_date or getdate(sa.end_date) >= prev_day):
+                        eff_shift = sa.shift_type
+                        break
+            if not eff_shift:
+                eff_shift = emp_default_shifts.get(log.employee, "")
+            st = shift_meta.get(eff_shift)
             if st and st["is_night"]:
-                prev_day = add_days(shift_date, -1)
                 prev_logs = grouped.get((log.employee, prev_day), [])
                 if any(l.log_type == "IN" for l in prev_logs):
                     shift_date = prev_day
@@ -298,27 +311,44 @@ def get_data(filters):
         outs = [l for l in day_logs if l.log_type == "OUT"]
         first_in = ins[0] if ins else None
 
-        # Prefer valid real checkouts (>= 60s after first_in) over auto-closed punches
-        real_outs = [
-            o for o in outs
-            if not cint(o.custom_auto_closed) and (not first_in or (o.time - first_in.time).total_seconds() >= 60)
-        ]
-        auto_outs = [o for o in outs if cint(o.custom_auto_closed)]
+        open_in = None
+        paired_secs = 0
+        last_real_out = None
+        last_auto_out = None
+        for dl in day_logs:
+            if dl.log_type == "IN":
+                if open_in is None:
+                    open_in = dl
+            elif dl.log_type == "OUT":
+                if cint(dl.custom_auto_closed):
+                    if open_in is not None or last_real_out is None:
+                        last_auto_out = dl
+                    open_in = None
+                elif open_in is not None:
+                    seg_secs = (dl.time - open_in.time).total_seconds()
+                    if seg_secs >= 60:
+                        paired_secs += int(seg_secs)
+                        last_real_out = dl
+                        open_in = None
+                elif not last_real_out and first_in and (dl.time - first_in.time).total_seconds() >= 60:
+                    last_real_out = dl
 
         auto_closed = ""
         last_out = None
         if not first_in:
             last_out = outs[-1] if outs else None
             row_status = "Missing Check-in"
-        elif real_outs:
-            last_out = real_outs[-1]
-            row_status = "Completed"
-        elif auto_outs:
-            last_out = auto_outs[-1]
+        elif open_in is not None:
+            last_out = last_real_out or (outs[-1] if outs else None)
+            row_status = "Missing Check-out"
+        elif last_auto_out and (not last_real_out or last_auto_out.time >= last_real_out.time):
+            last_out = last_auto_out
             auto_closed = "AUTO"
             row_status = "Auto Closed"
+        elif last_real_out:
+            last_out = last_real_out
+            row_status = "Completed"
         else:
-            # Either no OUTs or only OUT <= IN / < 60s (0h 00m double-tap)
             last_out = outs[-1] if outs else None
             row_status = "Missing Check-out"
 
@@ -333,10 +363,8 @@ def get_data(filters):
             continue
 
         working_hours = "-"
-        if first_in and last_out and not cint(last_out.custom_auto_closed) and (last_out.time - first_in.time).total_seconds() >= 60:
-            diff = last_out.time - first_in.time
-            total_secs = int(diff.total_seconds())
-            working_hours = f"{total_secs // 3600}h {(total_secs % 3600) // 60:02d}m"
+        if paired_secs >= 60:
+            working_hours = f"{paired_secs // 3600}h {(paired_secs % 3600) // 60:02d}m"
 
         shift = (first_in.shift if first_in and first_in.shift else (last_out.shift if last_out else "")) or ""
         if not shift:
@@ -348,7 +376,6 @@ def get_data(filters):
             shift = emp_default_shifts.get(employee, "")
         att = att_map.get((employee, log_date))
         arrival_status = _compute_arrival_status(first_in, log_date, shift, shift_meta, att, approved_ar_map.get((employee, log_date)))
-        attendance_status = _compute_attendance_badge(att, approved_ar_map.get((employee, log_date)), pending_ar_map.get((employee, log_date)))
 
         data.append({
             "employee": employee,
@@ -359,7 +386,6 @@ def get_data(filters):
             "working_hours": working_hours,
             "arrival_status": arrival_status,
             "auto_closed": auto_closed,
-            "attendance_status": attendance_status,
             "status": row_status,
             "check_in_lat_long": _format_lat_long(first_in),
             "check_out_lat_long": _format_lat_long(last_out),
@@ -388,12 +414,16 @@ def _compute_arrival_status(first_in, log_date, shift, shift_meta, att, approved
             return "Late LOP"
         if cint(att.custom_late_grace_used) == 1:
             return "Grace Used"
+        if att.status in ("Present", "Work From Home"):
+            return "On Time"
 
     st = shift_meta.get(shift)
     if not st or not st["enable_late"]:
         return "On Time"
 
     start_dt = get_datetime(f"{log_date} {st['start_time']}")
+    if st["is_night"] and first_in.time < start_dt and first_in.time.hour < 12 and start_dt.hour >= 12:
+        start_dt = add_days(start_dt, -1)
     grace_cutoff = start_dt + frappe.utils.datetime.timedelta(minutes=st["grace_mins"])
     lop_cutoff = start_dt + frappe.utils.datetime.timedelta(minutes=st["lop_mins"])
 
@@ -402,50 +432,6 @@ def _compute_arrival_status(first_in, log_date, shift, shift_meta, att, approved
     if first_in.time >= grace_cutoff:
         return "Grace Used"
     return "On Time"
-
-
-def _compute_attendance_badge(att, approved_reason, pending_reason):
-    if not att:
-        if pending_reason:
-            return f"{pending_reason.strip()} (Pending)"
-        if approved_reason:
-            return f"{approved_reason.strip()} (Approved)"
-        return "Unmarked"
-
-    if cint(att.custom_absent_due_to_missing_checkout) == 1 and att.status in ("Half Day", "Absent"):
-        base = "Missing Out (LOP)" if att.status == "Half Day" else "Missing Out (Absent)"
-    elif att.status == "Half Day":
-        if att.leave_type:
-            low = att.leave_type.strip().lower()
-            if "loss of pay" in low or "without pay" in low:
-                base = "Half-Day LOP"
-            else:
-                base = f"Half-Day ({att.leave_type}) + Absent" if att.half_day_status == "Absent" else f"Half-Day ({att.leave_type})"
-        elif cint(att.custom_late_lop_applied) == 1:
-            base = "Half-Day LOP"
-        else:
-            base = "Half-Day (Present)" if att.half_day_status == "Present" else "Half-Day (Absent)"
-    elif att.status == "On Leave":
-        low = (att.leave_type or "").strip().lower()
-        base = "Leave Without Pay" if ("loss of pay" in low or "without pay" in low) else (att.leave_type or "On Leave")
-    elif att.status == "Absent":
-        base = "Absent"
-    elif att.status == "Work From Home":
-        base = "Work From Home"
-    else:
-        app_low = (approved_reason or "").strip().lower()
-        if app_low == "on duty":
-            base = "On Duty"
-        elif app_low == "regularization":
-            base = "Regularized"
-        elif cint(att.custom_late_grace_used) == 1:
-            base = "Present (Grace)"
-        else:
-            base = "Present"
-
-    if pending_reason and att.status in ("Absent", "Half Day"):
-        return f"{base} · {pending_reason.strip()} (Pending)"
-    return base
 
 
 def _get_kpi_summary_html(data):
@@ -516,11 +502,11 @@ def get_not_checked_in_columns():
 
 
 def execute_not_checked_in(filters):
+    if not filters.get("start_date") or not filters.get("end_date"):
+        frappe.throw(_("Start Date and End Date are required."))
     start_date = getdate(filters.get("start_date"))
     end_date = getdate(filters.get("end_date"))
 
-    if not start_date or not end_date:
-        frappe.throw(_("Start Date and End Date are required."))
     if start_date > end_date:
         frappe.throw(_("Start Date cannot be greater than End Date."))
     if (end_date - start_date).days + 1 > 31:
@@ -552,11 +538,12 @@ def execute_not_checked_in(filters):
         "Employee Checkin",
         filters={
             "employee": ["in", emp_names],
-            "time": ["between", [f"{start_date} 00:00:00", f"{effective_end_date} 23:59:59"]],
+            "log_type": "IN",
+            "time": ["between", [f"{add_days(start_date, -1)} 18:00:00", f"{add_days(effective_end_date, 1)} 12:00:00"]],
         },
-        fields=["employee", "time"],
+        fields=["employee", "time", "shift_start"],
     )
-    checked_in_set = {(c.employee, getdate(c.time)) for c in checkins}
+    checked_in_set = {(c.employee, getdate(c.shift_start or c.time)) for c in checkins}
 
     attendances = frappe.get_all(
         "Attendance",

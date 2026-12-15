@@ -23,6 +23,10 @@ class CustomAttendanceRequest(AttendanceRequest):
         self._set_notification_emails()
 
         if self._is_permission():
+            from hrms.hr.utils import validate_active_employee, validate_dates
+
+            validate_active_employee(self.employee)
+            validate_dates(self, self.from_date, self.to_date, False)
             self._set_permission_window_from_actual_gap()
             self._validate_no_duplicate_permission()
         else:
@@ -31,6 +35,11 @@ class CustomAttendanceRequest(AttendanceRequest):
             super().validate()
 
         self._validate_limit_at_apply()
+
+    def validate_workflow(self):
+        if self.flags.get("authorized_manager_transition"):
+            return
+        super().validate_workflow()
 
     def _validate_limit_at_apply(self):
         if self.docstatus != 0:
@@ -104,6 +113,12 @@ class CustomAttendanceRequest(AttendanceRequest):
                 current += timedelta(days=1)
 
     def before_submit(self):
+        if getattr(self, "workflow_state", None) in ("Rejected", "Cancelled"):
+            frappe.throw(
+                _("Cannot submit a {0} Attendance Request.").format(self.workflow_state),
+                frappe.ValidationError,
+            )
+
         _validate_reason_allocation(self)
 
         employee_user = frappe.db.get_value("Employee", self.employee, "user_id")
@@ -129,12 +144,24 @@ class CustomAttendanceRequest(AttendanceRequest):
                 frappe.throw(_("You cannot cancel your own approved Attendance Request. Please contact your approver or HR."))
 
     def on_cancel(self):
+        from hrms_custom.hrms_custom.utils.attendance_lock import bypass_attendance_lock_for_approval
+
         behavior = _get_attendance_behavior(self)
 
-        if behavior == "Tags Existing Attendance":
-            self._remove_attendance_tags()
-        else:
-            self._smart_cancel_attendance()
+        with bypass_attendance_lock_for_approval():
+            if behavior == "Tags Existing Attendance":
+                self._remove_attendance_tags()
+            else:
+                self._smart_cancel_attendance()
+
+        pre_state = self._load_pre_request_attendance_state()
+        had_late_flags = any(
+            frappe.utils.cint(v.get("custom_late_lop_applied")) or frappe.utils.cint(v.get("custom_late_grace_used"))
+            for v in pre_state.values()
+            if isinstance(v, dict)
+        )
+        if self._is_permission() or had_late_flags:
+            self._reevaluate_late_lop_cycles()
 
     def on_update(self):
         self._send_workflow_notification()
@@ -498,6 +525,19 @@ class CustomAttendanceRequest(AttendanceRequest):
             if punch_intervals:
                 hours = self._merge_intervals_hours([(from_dt, to_dt)] + punch_intervals)
 
+        import json
+
+        pre_state = self._load_pre_request_attendance_state()
+        att_fields = ["name", "status", "leave_application", "in_time", "out_time"]
+        for optional_field in (
+            "leave_type",
+            "half_day_status",
+            "custom_late_lop_applied",
+            "custom_late_grace_used",
+        ):
+            if attendance_meta.has_field(optional_field):
+                att_fields.append(optional_field)
+
         while current <= end:
             is_half_day_date = bool(self.get("half_day")) and (
                 not self.get("half_day_date") or getdate(self.half_day_date) == current
@@ -516,12 +556,22 @@ class CustomAttendanceRequest(AttendanceRequest):
                     "attendance_date": current,
                     "docstatus": ["!=", 2],
                 },
-                ["name", "status", "leave_application", "in_time", "out_time", "custom_late_lop_applied"],
+                att_fields,
                 as_dict=True,
             )
 
             if existing:
                 if existing.status in ("Absent", "Half Day") and not existing.leave_application:
+                    date_key = str(current)
+                    if date_key not in pre_state:
+                        pre_state[date_key] = {
+                            "name": existing.name,
+                            "status": existing.status,
+                            "leave_type": existing.get("leave_type"),
+                            "half_day_status": existing.get("half_day_status"),
+                            "custom_late_lop_applied": frappe.utils.cint(existing.get("custom_late_lop_applied")),
+                            "custom_late_grace_used": frappe.utils.cint(existing.get("custom_late_grace_used")),
+                        }
                     update = {"status": new_status}
                     if new_status == "Half Day":
                         update["half_day_status"] = "Absent"
@@ -575,6 +625,9 @@ class CustomAttendanceRequest(AttendanceRequest):
 
             current += timedelta(days=1)
 
+        if pre_state:
+            self._save_pre_request_attendance_state(pre_state)
+
         if has_unprocessed_dates:
             super().on_submit()
             created_rows = frappe.get_all(
@@ -619,6 +672,8 @@ class CustomAttendanceRequest(AttendanceRequest):
         if attendance_meta.has_field("custom_absent_due_to_missing_checkout"):
             fields.append("custom_absent_due_to_missing_checkout")
 
+        pre_state = self._load_pre_request_attendance_state()
+
         while current <= end:
             is_half_day_date = bool(self.get("half_day")) and (
                 not self.get("half_day_date") or getdate(self.half_day_date) == current
@@ -646,11 +701,20 @@ class CustomAttendanceRequest(AttendanceRequest):
 
             if existing:
                 update = {}
+                snap = pre_state.get(str(current))
                 if not existing.leave_application and existing.status == expected_status:
                     if existing.get("custom_absent_due_to_missing_checkout"):
                         update["status"] = "Half Day"
                         update["half_day_status"] = "Absent"
                         update["leave_type"] = "Loss of Pay"
+                    elif snap and snap.get("name") == existing.name:
+                        update["status"] = snap.get("status")
+                        update["half_day_status"] = snap.get("half_day_status")
+                        update["leave_type"] = snap.get("leave_type")
+                        if attendance_meta.has_field("custom_late_lop_applied"):
+                            update["custom_late_lop_applied"] = frappe.utils.cint(snap.get("custom_late_lop_applied"))
+                        if attendance_meta.has_field("custom_late_grace_used"):
+                            update["custom_late_grace_used"] = frappe.utils.cint(snap.get("custom_late_grace_used"))
                     elif existing.half_day_status == "Absent" and expected_status != "Half Day":
                         update["status"] = "Half Day"
                     else:
@@ -746,13 +810,66 @@ class CustomAttendanceRequest(AttendanceRequest):
         )
         self._maybe_reverse_half_day(attendance)
 
+    def _load_pre_request_attendance_state(self):
+        import json
+
+        raw = self.get("custom_pre_request_attendance_state")
+        if not raw:
+            return {}
+        try:
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
+
+    def _save_pre_request_attendance_state(self, pre_state):
+        import json
+
+        payload = json.dumps(pre_state)
+        self.custom_pre_request_attendance_state = payload
+        if frappe.get_meta("Attendance Request").has_field("custom_pre_request_attendance_state"):
+            frappe.db.set_value(
+                "Attendance Request",
+                self.name,
+                "custom_pre_request_attendance_state",
+                payload,
+                update_modified=False,
+            )
+
+    def _reevaluate_late_lop_cycles(self):
+        from hrms_custom.hrms_custom.utils.late_lop_engine import evaluate_cycle, get_current_cycle_dates
+
+        seen_cycles = set()
+        current = getdate(self.from_date)
+        end = getdate(self.to_date)
+        while current <= end:
+            cs, ce = get_current_cycle_dates(current)
+            if (cs, ce) not in seen_cycles:
+                seen_cycles.add((cs, ce))
+                evaluate_cycle(self.employee, cs, ce, apply=True)
+            current += timedelta(days=1)
+
     def _maybe_reverse_half_day(self, attendance_name):
         """Model B reversal: flip Half Day -> Present if in-window worked
         hours + permission credit clear the threshold."""
+        att_meta = frappe.get_meta("Attendance")
+        att_fields = [
+            "status",
+            "in_time",
+            "out_time",
+            "custom_absent_due_to_missing_checkout",
+            "leave_application",
+            "leave_type",
+            "half_day_status",
+        ]
+        for opt in ("custom_late_lop_applied", "custom_late_grace_used"):
+            if att_meta.has_field(opt):
+                att_fields.append(opt)
+
         att = frappe.db.get_value(
             "Attendance",
             attendance_name,
-            ["status", "in_time", "out_time", "custom_absent_due_to_missing_checkout", "leave_application"],
+            att_fields,
             as_dict=True,
         )
         if not att or att.status != "Half Day":
@@ -782,6 +899,19 @@ class CustomAttendanceRequest(AttendanceRequest):
         effective_hours = in_window_hours + permission_hours
 
         if effective_hours >= threshold:
+            pre_state = self._load_pre_request_attendance_state()
+            date_key = str(getdate(self.from_date))
+            if date_key not in pre_state:
+                pre_state[date_key] = {
+                    "name": attendance_name,
+                    "status": att.status,
+                    "leave_type": att.get("leave_type"),
+                    "half_day_status": att.get("half_day_status"),
+                    "custom_late_lop_applied": frappe.utils.cint(att.get("custom_late_lop_applied")),
+                    "custom_late_grace_used": frappe.utils.cint(att.get("custom_late_grace_used")),
+                }
+                self._save_pre_request_attendance_state(pre_state)
+
             frappe.db.set_value(
                 "Attendance",
                 attendance_name,
@@ -803,16 +933,23 @@ class CustomAttendanceRequest(AttendanceRequest):
             "attendance_date": self.from_date,
             "docstatus": ["!=", 2],
         }
-
+        or_filters = []
         if attendance_meta.has_field("custom_attendance_request"):
-            filters["custom_attendance_request"] = self.name
-        elif attendance_meta.has_field("custom_permission_request"):
-            filters["custom_permission_request"] = self.name
+            or_filters.append(["custom_attendance_request", "=", self.name])
+        if attendance_meta.has_field("custom_permission_request"):
+            or_filters.append(["custom_permission_request", "=", self.name])
 
-        attendance = frappe.db.get_value("Attendance", filters, "name")
-
-        if not attendance:
+        att_rows = frappe.get_all(
+            "Attendance",
+            filters=filters,
+            or_filters=or_filters or None,
+            fields=["name", "leave_application"],
+            limit=1,
+        )
+        attendance_row = att_rows[0] if att_rows else None
+        if not attendance_row:
             return
+        attendance = attendance_row.name
 
         update = {
             "custom_permission_hours": 0,
@@ -822,6 +959,17 @@ class CustomAttendanceRequest(AttendanceRequest):
             # the employee was late or left early — it only removes the
             # recorded permission grant.
         }
+
+        pre_state = self._load_pre_request_attendance_state()
+        snap = pre_state.get(str(getdate(self.from_date)))
+        if snap and snap.get("name") == attendance and not attendance_row.get("leave_application"):
+            update["status"] = snap.get("status")
+            update["leave_type"] = snap.get("leave_type")
+            update["half_day_status"] = snap.get("half_day_status")
+            if attendance_meta.has_field("custom_late_lop_applied"):
+                update["custom_late_lop_applied"] = frappe.utils.cint(snap.get("custom_late_lop_applied"))
+            if attendance_meta.has_field("custom_late_grace_used"):
+                update["custom_late_grace_used"] = frappe.utils.cint(snap.get("custom_late_grace_used"))
 
         if attendance_meta.has_field("custom_permission_type"):
             update["custom_permission_type"] = ""
@@ -1064,18 +1212,15 @@ def _get_actual_window(employee, permission_date, ptype):
         )
         allowed_in_time = shift_start + timedelta(minutes=grace_minutes)
 
+        window_start = get_datetime_str(shift_start - timedelta(hours=4))
+        window_end = get_datetime_str(shift_end + timedelta(hours=4))
+
         rows = frappe.get_all(
             "Employee Checkin",
             filters={
                 "employee": employee,
                 "log_type": "IN",
-                "time": [
-                    "between",
-                    [
-                        f"{permission_date} 00:00:00",
-                        f"{permission_date} 23:59:59",
-                    ],
-                ],
+                "time": ["between", [window_start, window_end]],
             },
             fields=["time"],
             order_by="time asc",
@@ -1111,18 +1256,16 @@ def _get_actual_window(employee, permission_date, ptype):
         )
         allowed_out_time = shift_end - timedelta(minutes=grace_minutes)
 
+        window_start = get_datetime_str(shift_start - timedelta(hours=4))
+        window_end = get_datetime_str(shift_end + timedelta(hours=4))
+
         rows = frappe.get_all(
             "Employee Checkin",
             filters={
                 "employee": employee,
                 "log_type": "OUT",
-                "time": [
-                    "between",
-                    [
-                        f"{permission_date} 00:00:00",
-                        f"{permission_date} 23:59:59",
-                    ],
-                ],
+                "custom_auto_closed": 0,
+                "time": ["between", [window_start, window_end]],
             },
             fields=["time"],
             order_by="time desc",
@@ -1215,6 +1358,11 @@ def _get_shift_window(employee, attendance_date):
 
 @frappe.whitelist()
 def get_permission_details(employee, permission_date, permission_type):
+    from hrms_custom.api.attendance_report import is_authorized_attendance_viewer
+
+    if not is_authorized_attendance_viewer(employee):
+        frappe.throw(_("Not permitted to view attendance details for this employee."), frappe.PermissionError)
+
     window = _get_actual_window(employee, permission_date, permission_type)
     shift_start, shift_end = _get_shift_window(employee, permission_date)
 
@@ -1243,8 +1391,12 @@ def get_permission_details(employee, permission_date, permission_type):
 @frappe.whitelist()
 def get_attendance_request_checkins(employee, from_date, to_date=None):
     """Return all Employee Checkin punches for (employee, from_date..to_date) in chronological order."""
+    from hrms_custom.api.attendance_report import is_authorized_attendance_viewer
+
     if not employee or not from_date:
         return []
+    if not is_authorized_attendance_viewer(employee):
+        frappe.throw(_("Not permitted to view check-ins for this employee."), frappe.PermissionError)
     end_date = to_date or from_date
     rows = frappe.get_all(
         "Employee Checkin",

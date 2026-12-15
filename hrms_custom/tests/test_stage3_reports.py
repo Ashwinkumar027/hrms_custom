@@ -766,24 +766,56 @@ class TestStage3Reports(IntegrationTestCase):
             "employee": self.emp1,
         }))
         col_widths = {c["fieldname"]: c["width"] for c in cols}
-        self.assertGreaterEqual(col_widths["attendance_status"], 175)
+        self.assertNotIn("attendance_status", col_widths)
 
         by_date = {str(r["log_date"]): r for r in data}
+        self.assertNotIn("attendance_status", by_date["2026-12-01"])
         self.assertEqual(by_date["2026-12-01"]["arrival_status"], "Missing In")
         self.assertEqual(by_date["2026-12-01"]["status"], "Missing Check-in")
         self.assertEqual(by_date["2026-12-01"]["check_out"], "18:00")
-        self.assertEqual(by_date["2026-12-01"]["attendance_status"], "Unmarked")
 
         self.assertEqual(by_date["2026-12-02"]["arrival_status"], "Late LOP")
-        self.assertEqual(by_date["2026-12-02"]["attendance_status"], "Half-Day LOP · Regularization (Pending)")
-
         self.assertEqual(by_date["2026-12-03"]["arrival_status"], "Regularized")
-        self.assertEqual(by_date["2026-12-03"]["attendance_status"], "Regularized")
-
-        self.assertEqual(by_date["2026-12-04"]["attendance_status"], "Late In (Pending)")
-
         self.assertEqual(by_date["2026-12-05"]["auto_closed"], "AUTO")
-        self.assertEqual(by_date["2026-12-05"]["attendance_status"], "Missing Out (LOP)")
-
         self.assertEqual(by_date["2026-12-06"]["arrival_status"], "Grace Used")
-        self.assertEqual(by_date["2026-12-06"]["attendance_status"], "Half-Day (Casual Leave) + Absent")
+
+        _, _, c_msg, _ = self._run_consolidated()
+        self.assertNotIn("_Test", c_msg)
+        self.assertIn("HD/LOP", c_msg)
+        self.assertNotIn("HD/A", c_msg)
+
+    def test_15_report_edge_cases_payable_future_cap_night_arrival_and_not_checked_in(self):
+        from frappe.utils import add_days, today
+
+        # 1. Future dates in cycle must NOT inflate Payable Days
+        future_end = str(add_days(today(), 5))
+        _, c_data, _, _ = self._run_consolidated(
+            employee=self.emp1,
+            from_date=str(add_days(today(), -2)),
+            to_date=future_end,
+        )
+        c_row = next(r for r in c_data if r.get("employee") == self.emp1)
+        self.assertLessEqual(c_row["payable_days"], 3.0)
+
+        # 2. Employee with ONLY an OUT punch (no IN) on 2026-12-01 still appears in Not Checked In
+        self._make_checkin(self.emp1, "OUT", "2026-12-01 18:00:00", location=LOC_1)
+        _, nci_data, _, _ = checkin_summary_execute(frappe._dict({
+            "start_date": "2026-12-01",
+            "end_date": "2026-12-01",
+            "company": TEST_COMPANY,
+            "employee": self.emp1,
+            "status": "Not Checked In",
+        }))
+        self.assertTrue(any(r["employee"] == self.emp1 for r in nci_data))
+
+        # 3. Present Attendance with 0 grace/LOP flags stays On Time
+        self._make_checkin(self.emp1, "IN", "2026-12-02 09:20:00", shift=SHIFT_DAY, location=LOC_1)
+        self._make_checkin(self.emp1, "OUT", "2026-12-02 18:00:00", shift=SHIFT_DAY, location=LOC_1)
+        self._make_att(self.emp1, "2026-12-02", status="Present", custom_late_grace_used=0, custom_late_lop_applied=0)
+        _, cs_data, _, _ = checkin_summary_execute(frappe._dict({
+            "start_date": "2026-12-02",
+            "end_date": "2026-12-02",
+            "company": TEST_COMPANY,
+            "employee": self.emp1,
+        }))
+        self.assertEqual(cs_data[0]["arrival_status"], "On Time")

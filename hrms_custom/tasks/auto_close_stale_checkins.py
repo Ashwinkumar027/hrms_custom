@@ -1,5 +1,29 @@
+from datetime import time as dt_time
+
 import frappe
 from frappe.utils import get_datetime, add_to_date, getdate, now_datetime, get_time
+
+
+def compute_shift_checkout_cutoff(in_time, shift_doc, shift_start=None, shift_actual_end=None):
+    """Compute exact checkout cutoff datetime for an IN punch, handling 00:00 and night shifts."""
+    if shift_actual_end:
+        return get_datetime(shift_actual_end)
+
+    base_date = getdate(shift_start or in_time)
+    if not shift_start and shift_doc.start_time is not None and shift_doc.end_time is not None:
+        in_t = get_time(in_time)
+        st_t = get_time(shift_doc.start_time)
+        end_t = get_time(shift_doc.end_time)
+        if in_t >= dt_time(18, 0) and st_t <= dt_time(4, 0) and end_t > st_t:
+            base_date = add_to_date(base_date, days=1)
+        elif end_t <= st_t and in_t < end_t:
+            base_date = add_to_date(base_date, days=-1)
+
+    shift_start_dt = get_datetime(f"{base_date} {shift_doc.start_time}")
+    shift_end_dt = get_datetime(f"{base_date} {shift_doc.end_time}")
+    if shift_end_dt <= shift_start_dt:
+        shift_end_dt = add_to_date(shift_end_dt, days=1)
+    return add_to_date(shift_end_dt, minutes=shift_doc.allow_check_out_after_shift_end_time or 0)
 
 
 def execute():
@@ -7,7 +31,7 @@ def execute():
         return
 
     stale_ins = frappe.db.sql("""
-        SELECT ec.name, ec.employee, ec.time, ec.shift
+        SELECT ec.name, ec.employee, ec.time, ec.shift, ec.shift_start, ec.shift_actual_end
         FROM `tabEmployee Checkin` ec
         WHERE ec.log_type = 'IN'
           AND IFNULL(ec.custom_auto_closed, 0) = 0
@@ -48,17 +72,21 @@ def _close_if_window_passed(log, commit=True):
     if not shift:
         return
 
-    shift_date = getdate(log.time)
-    shift_end = get_datetime(f"{shift_date} {shift.end_time}")
-
-    # Handle shifts spanning overnight (e.g. 22:00 to 06:00 where start > end)
-    if shift.start_time and shift.end_time and get_time(shift.start_time) > get_time(shift.end_time):
-        shift_end = add_to_date(shift_end, days=1)
-
-    cutoff = add_to_date(shift_end, minutes=shift.allow_check_out_after_shift_end_time or 0)
+    cutoff = compute_shift_checkout_cutoff(
+        log.time,
+        shift,
+        shift_start=log.get("shift_start"),
+        shift_actual_end=log.get("shift_actual_end"),
+    )
 
     if now_datetime() <= cutoff:
         return
+
+    if frappe.db.get_value("Employee", log.employee, "status") != "Active":
+        return
+
+    # Serialize concurrent cron & PWA sync auto-close attempts per employee
+    frappe.db.sql("SELECT name FROM `tabEmployee` WHERE name = %s FOR UPDATE", (log.employee,))
 
     # Guard: do not auto-close if the employee legitimately checked out within their shift cutoff
     has_out = frappe.db.exists(

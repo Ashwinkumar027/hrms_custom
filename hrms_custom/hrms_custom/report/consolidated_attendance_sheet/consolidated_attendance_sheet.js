@@ -158,65 +158,69 @@ frappe.query_reports["Consolidated Attendance Sheet"] = {
             value = "<strong>" + value + "</strong>";
         }
 
-        if (!summarized_view && value) {
+        if (!summarized_view && value && is_date_col(column.fieldname)) {
             // Strip any existing HTML tags to inspect the raw code
-            const cleanVal = String(value).replace(/<[^>]*>/g, "").trim();
-            if (!cleanVal) return value;
+            const rawVal = String(value).replace(/<[^>]*>/g, "").trim();
+            if (!rawVal) return value;
+            const cleanVal = frappe.utils.escape_html(rawVal);
+
+            let lwpCodes = ["LOP", "LWP"];
+            try {
+                const lwpAttr = $("#cas-lwp-codes").attr("data-lwp-codes");
+                if (lwpAttr) lwpCodes = JSON.parse(lwpAttr);
+            } catch (e) {}
 
             // 1. Pending Approvals (Pure Red dashed micro-pill)
-            if (cleanVal.endsWith("-PND")) {
+            if (rawVal.endsWith("-PND")) {
                 value = "<span style='color: #e74c3c; background: #fff5f5; border: 1px dashed #e74c3c; padding: 2px 5px; border-radius: 4px; font-weight: 700; font-size: 10.5px; display: inline-block; white-space: nowrap; letter-spacing: 0.2px;'>" + cleanVal + "</span>";
             }
             // 2. Absent (Bold Pure Red)
-            else if (cleanVal === "A") {
+            else if (rawVal === "A") {
                 value = "<span style='color: #dc2626; font-weight: 800; font-size: 12px;'>" + cleanVal + "</span>";
             }
             // 3. Missing Checkout & Full-Day LOP / LWP (Pure Red solid micro-pill)
-            else if (cleanVal === "M(CO)" || cleanVal === "LOP" || cleanVal === "LWP") {
+            else if (rawVal === "M(CO)" || lwpCodes.includes(rawVal)) {
                 value = "<span style='color: #ffffff; background: #e74c3c; border: 1px solid #c0392b; padding: 2px 5px; border-radius: 4px; font-weight: 700; font-size: 10.5px; display: inline-block; white-space: nowrap; box-shadow: 0 1px 2px rgba(231,76,60,0.2);'>" + cleanVal + "</span>";
             }
             // 4. Half-Day Deductions (HD/LOP, HD/REG, HD/OD, HD/<L>+A)
-            else if (cleanVal === "HD/LOP" || cleanVal === "HD/REG" || cleanVal === "HD/OD" || cleanVal.endsWith("+A")) {
+            else if (rawVal === "HD/LOP" || rawVal === "HD/REG" || rawVal === "HD/OD" || rawVal.endsWith("+A")) {
                 value = "<span style='color: #b91c1c; background: #fef2f2; border: 1px solid #fca5a5; padding: 2px 5px; border-radius: 4px; font-weight: 700; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
             }
             // 5. Regularization, On Duty, Week Off Credit (with optional (G) grace suffix)
-            else if (cleanVal === "REG" || cleanVal === "OD" || cleanVal === "OD(G)" || cleanVal === "WOC" || cleanVal === "WOC(G)") {
+            else if (rawVal === "REG" || rawVal === "REG(G)" || rawVal === "OD" || rawVal === "OD(G)" || rawVal === "WOC" || rawVal === "WOC(G)") {
                 value = "<span style='color: #0f766e; background: #f0fdfa; border: 1px solid #99f6e4; padding: 2px 5px; border-radius: 4px; font-weight: 600; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
             }
             // 6. Permissions (Purple micro-pill)
-            else if (cleanVal === "PER/LI" || cleanVal === "PER/EO" || cleanVal === "PER/EO(G)") {
+            else if (rawVal === "PER/LI" || rawVal === "PER/LI(G)" || rawVal === "PER/EO" || rawVal === "PER/EO(G)") {
                 value = "<span style='color: #6d28d9; background: #f5f3ff; border: 1px solid #ddd6fe; padding: 2px 5px; border-radius: 4px; font-weight: 600; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
             }
             // 7. Present & Work From Home & Grace P(G)
-            else if (cleanVal === "P(G)") {
-                value = "<span style='color: #15803d; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 2px 5px; border-radius: 4px; font-weight: 700; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
+            else if (rawVal === "P(G)") {
+                value = "<span style='color: #0891b2; background: #ecfeff; border: 1px solid #a5f3fc; padding: 2px 5px; border-radius: 4px; font-weight: 700; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
             }
-            else if (cleanVal === "P" || cleanVal === "WFH") {
+            else if (rawVal === "P" || rawVal === "WFH" || rawVal === "WFH(G)") {
                 value = "<span style='color: #15803d; font-weight: 700; font-size: 12px;'>" + cleanVal + "</span>";
             }
             // 8. Half Days (Subtle amber/purple micro-pills)
-            else if (cleanVal === "HD/A") {
+            else if (rawVal === "HD/A") {
                 value = "<span style='color: #c2410c; background: #fff7ed; border: 1px solid #ffedd5; padding: 2px 5px; border-radius: 4px; font-weight: 600; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
-            } else if (cleanVal === "HD/P" || cleanVal.startsWith("HD/")) {
+            } else if (rawVal.startsWith("HD/")) {
                 value = "<span style='color: #7c3aed; background: #faf5ff; border: 1px solid #f3e8ff; padding: 2px 5px; border-radius: 4px; font-weight: 600; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
             }
             // 9. Weekly Off & Holiday & Unmarked
-            else if (cleanVal === "WO" || cleanVal === "H") {
+            else if (rawVal === "WO" || rawVal === "H") {
                 value = "<span style='color: #94a3b8; font-weight: 600; font-size: 11px;'>" + cleanVal + "</span>";
             }
-            else if (cleanVal === "UM") {
+            else if (rawVal === "UM") {
                 value = "<span style='color: #475569; background: #f1f5f9; border: 1px solid #cbd5e1; padding: 2px 5px; border-radius: 4px; font-weight: 600; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
             }
             // 10. Approved Paid Leaves (Dynamic fallback for any paid leave code)
-            else if (is_date_col(column.fieldname)) {
-                value = "<span style='color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; padding: 2px 5px; border-radius: 4px; font-weight: 600; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
-            }
             else {
-                value = "<span style='color: #64748b;'>" + value + "</span>";
+                value = "<span style='color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; padding: 2px 5px; border-radius: 4px; font-weight: 600; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
             }
 
             // Wrap in clickable element if row has employee and column is a date column
-            if (data && data.employee && is_date_col(column.fieldname)) {
+            if (data && data.employee) {
                 let parts = column.fieldname.split("-");
                 let date_ymd = parts[2] + "-" + parts[1] + "-" + parts[0];
                 let escaped_emp = frappe.utils.escape_html(data.employee);

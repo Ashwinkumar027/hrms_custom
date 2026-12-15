@@ -42,6 +42,11 @@
 	var cachedEmpInfo = null;
 	var empInfoPending = false;
 
+	// Rejection Reasons Cache for My Requests Modal
+	var myRejectionReasons = {};
+	var myRejectionReasonsLoaded = false;
+	var myRejectionReasonsLoading = false;
+
 	function escapeHtml(val) {
 		if (val === null || val === undefined) return "";
 		return String(val)
@@ -1242,6 +1247,63 @@
 			});
 	}
 
+	function openGraceInfoDialog(d) {
+		var dlg = document.getElementById("aion-grace-info-dialog");
+		if (!dlg) {
+			dlg = document.createElement("dialog");
+			dlg.id = "aion-grace-info-dialog";
+			dlg.setAttribute("closedby", "any");
+			dlg.className = "aion-dialog";
+			dlg.style.cssText = "padding:0;border:none;border-radius:16px;max-width:360px;width:92%;background:#ffffff;box-shadow:0 20px 40px rgba(0,0,0,0.2);overscroll-behavior:contain;";
+			document.body.appendChild(dlg);
+			dlg.addEventListener("click", function (e) {
+				if (e.target === dlg) {
+					var rect = dlg.getBoundingClientRect();
+					if (e.clientY < rect.top || e.clientX < rect.left || e.clientX > rect.right || e.clientY > rect.bottom) dlg.close();
+					return;
+				}
+				if (e.target.closest && e.target.closest("#aion-grace-dlg-close")) dlg.close();
+			});
+		}
+
+		var bodyHtml = "";
+		if (!d || !d.grace_enabled) {
+			bodyHtml = '<div style="padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12px;color:#475569;line-height:1.45;">Late entry marking is disabled for your shift, so grace limits and late LOP deductions do not apply.</div>';
+		} else {
+			bodyHtml = [
+				'<div style="display:flex;flex-direction:column;gap:8px;font-size:12px;line-height:1.4;color:#334155;">',
+				'  <div style="padding:9px 11px;border-radius:10px;background:#f0fdf4;border:1px solid #bbf7d0;">',
+				'    <div style="font-weight:700;color:#15803d;margin-bottom:2px;">Grace Time</div>',
+				'    <div>Allowed arrival buffer after shift start; counts as On Time.</div>',
+				'  </div>',
+				'  <div style="padding:9px 11px;border-radius:10px;background:#ecfeff;border:1px solid #a5f3fc;">',
+				'    <div style="font-weight:700;color:#0891b2;margin-bottom:2px;">Grace Days</div>',
+				'    <div>Monthly allowance for late arrivals within the time limit (0 LOP).</div>',
+				'  </div>',
+				'  <div style="padding:9px 11px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;">',
+				'    <div style="font-weight:700;color:#b45309;margin-bottom:2px;">Exceeded Grace</div>',
+				'    <div>Late arrivals after monthly grace days are used mark Half-Day LOP.</div>',
+				'  </div>',
+				'  <div style="padding:9px 11px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;">',
+				'    <div style="font-weight:700;color:#b91c1c;margin-bottom:2px;">Above Time Limit</div>',
+				'    <div>Arrivals past the late time limit bypass grace and mark Half-Day LOP.</div>',
+				'  </div>',
+				'</div>',
+			].join("\n");
+		}
+
+		dlg.innerHTML = [
+			'<div style="padding:16px;">',
+			'  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;">',
+			'    <span style="font-size:15px;font-weight:700;color:#0f172a;">Grace &amp; Late Policy</span>',
+			'    <button id="aion-grace-dlg-close" type="button" style="width:28px;height:28px;border-radius:9999px;border:none;background:#f1f5f9;color:#475569;cursor:pointer;">✕</button>',
+			'  </div>',
+			'  ' + bodyHtml,
+			'</div>',
+		].join("\n");
+		try { if (!dlg.open) dlg.showModal(); } catch (e) { dlg.setAttribute("open", "true"); }
+	}
+
 	function openAttendanceDayDialog(dateStr) {
 		var dlg = document.getElementById("aion-att-day-dialog");
 		if (!dlg) {
@@ -1274,14 +1336,61 @@
 			.then(function (res) {
 				var d = res && res.message;
 				if (!d) throw new Error("Unable to load attendance logs.");
-				var impact = d.payroll_impact || {};
-				var badgeStyle = impact.tone === "red"
-					? "background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;"
-					: (impact.tone === "amber"
+
+				var attSt = d.attendance_status || "No Attendance record";
+				var attPillStyle = attSt === "Present" || attSt === "Work From Home"
+					? "background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;"
+					: (attSt === "Half Day"
 						? "background:#fffbeb;color:#b45309;border:1px solid #fde68a;"
-						: (impact.tone === "blue"
-							? "background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;"
-							: "background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;"));
+						: (attSt === "Absent"
+							? "background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;"
+							: (attSt === "On Leave"
+								? "background:#eef2ff;color:#4338ca;border:1px solid #c7d2fe;"
+								: "background:#f1f5f9;color:#475569;border:1px solid #e2e8f0;")));
+
+				var hasIn = Boolean(d.first_in_12h || d.first_in);
+				var hasOut = Boolean(d.last_out_12h || d.last_out);
+				var inTileHtml = hasIn
+					? '<span style="font-size:12px;font-weight:700;color:#0f172a;">' + escapeHtml(d.first_in_12h || d.first_in) + '</span>'
+					: (hasOut
+						? '<span style="font-size:12px;font-weight:700;color:#dc2626;">Missing</span>'
+						: '<span style="font-size:12px;font-weight:700;color:#64748b;">—</span>');
+				var outTileHtml = hasOut
+					? '<span style="font-size:12px;font-weight:700;color:#0f172a;">' + escapeHtml(d.last_out_12h || d.last_out) + (d.last_out_auto_closed ? ' <span style="font-size:10px;color:#b45309;">(Auto)</span>' : '') + '</span>'
+					: (hasIn
+						? '<span style="font-size:12px;font-weight:700;color:#dc2626;">Missing</span>'
+						: '<span style="font-size:12px;font-weight:700;color:#64748b;">—</span>');
+
+				var lateBadgeHtml = '<span style="font-size:12px;font-weight:700;color:#64748b;">—</span>';
+				if (d.late_status) {
+					var lateStyle = d.late_status === "Above Time Limit"
+						? "background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;"
+						: (d.late_status === "Grace Exceeded"
+							? "background:#fffbeb;color:#b45309;border:1px solid #fde68a;"
+							: (d.late_status === "Grace Used"
+								? "background:#ecfeff;color:#0891b2;border:1px solid #a5f3fc;"
+								: "background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;"));
+					lateBadgeHtml = '<span style="display:inline-block;padding:2px 6px;border-radius:6px;font-size:10.5px;font-weight:700;' + lateStyle + '">' + escapeHtml(d.late_status) + '</span>';
+				}
+
+				var reqItems = [];
+				(d.leaves || []).forEach(function (lv) {
+					var dLbl = lv.half_day ? "0.5d" : "1.0d";
+					reqItems.push({ label: "Leave: " + (lv.leave_type || "Leave") + " (" + dLbl + ")", status: lv.status || "Pending" });
+				});
+				(d.requests || []).forEach(function (rq) {
+					reqItems.push({ label: "Request: " + (rq.reason || "Attendance Request"), status: rq.status || "Pending" });
+				});
+				var reqsHtml = reqItems.length
+					? ('<div style="display:flex;flex-direction:column;gap:6px;margin-bottom:12px;">' + reqItems.map(function (it) {
+						var stCol = it.status === "Approved"
+							? "background:#ecfdf5;color:#047857;border:1px solid #a7f3d0;"
+							: (it.status === "Rejected"
+								? "background:#fef2f2;color:#b91c1c;border:1px solid #fecaca;"
+								: "background:#fffbeb;color:#b45309;border:1px solid #fde68a;");
+						return '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12px;"><span style="font-weight:600;color:#334155;">' + escapeHtml(it.label) + '</span><span style="padding:2px 8px;border-radius:9999px;font-size:10.5px;font-weight:700;white-space:nowrap;' + stCol + '">' + escapeHtml(it.status) + '</span></div>';
+					}).join("") + '</div>')
+					: "";
 
 				var logs = d.logs || [];
 				var logsHtml = logs.length
@@ -1299,18 +1408,22 @@
 
 				dlg.innerHTML = [
 					'<div style="padding:16px 16px 24px 16px;">',
-					'  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">',
-					'    <div style="font-size:15px;font-weight:700;color:#0f172a;">' + escapeHtml(dateStr) + ' · ' + escapeHtml(d.attendance_status || "No Log") + '</div>',
-					'    <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">',
-					impact.label ? '<span style="padding:3px 9px;border-radius:9999px;font-size:11px;font-weight:600;white-space:nowrap;' + badgeStyle + '">' + escapeHtml(impact.label) + '</span>' : '',
+					'  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;">',
+					'    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0;">',
+					'      <span style="font-size:15px;font-weight:700;color:#0f172a;">' + escapeHtml(dateStr) + '</span>',
+					'      <span style="padding:3px 9px;border-radius:9999px;font-size:11px;font-weight:700;white-space:nowrap;' + attPillStyle + '">' + escapeHtml(attSt) + '</span>',
+					'    </div>',
+					'    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">',
+					'      <span style="font-size:12px;color:#64748b;white-space:nowrap;">Total: <b style="color:#0f172a;">' + escapeHtml(d.effective_duration || d.total_duration || "—") + '</b></span>',
 					'      <button id="aion-att-dlg-close" style="width:28px;height:28px;border-radius:9999px;border:none;background:#f1f5f9;color:#475569;cursor:pointer;">✕</button>',
 					'    </div>',
 					'  </div>',
-					'  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:#64748b;margin-bottom:10px;">',
-					'    <span>Why This Status?</span>',
-					'    <span style="white-space:nowrap;">Total: <b style="color:#0f172a;">' + escapeHtml(d.effective_duration || d.total_duration || "—") + '</b></span>',
+					'  <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:12px;">',
+					'    <div style="padding:9px 10px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;"><div style="font-size:10px;font-weight:600;color:#64748b;text-transform:uppercase;margin-bottom:4px;">Check-In</div>' + inTileHtml + '</div>',
+					'    <div style="padding:9px 10px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;"><div style="font-size:10px;font-weight:600;color:#64748b;text-transform:uppercase;margin-bottom:4px;">Check-Out</div>' + outTileHtml + '</div>',
+					'    <div style="padding:9px 10px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;"><div style="font-size:10px;font-weight:600;color:#64748b;text-transform:uppercase;margin-bottom:4px;">Arrival Status</div>' + lateBadgeHtml + '</div>',
 					'  </div>',
-					'  <div style="padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12px;color:#334155;margin-bottom:10px;">' + escapeHtml(d.explanation_summary || "No explanation available.") + '</div>',
+					reqsHtml,
 					'  <div style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">' + logsHtml + '</div>',
 					'</div>',
 				].join("\n");
@@ -1359,6 +1472,9 @@
 			bodyContainer.insertBefore(host, bodyContainer.firstChild);
 
 			host.addEventListener("click", function (e) {
+				if (e.target.closest("#aion-grace-info-btn") && attCycleData) {
+					e.preventDefault(); openGraceInfoDialog(attCycleData); return;
+				}
 				if (e.target.closest("#aion-my-team-pill")) {
 					e.preventDefault();
 					if (window.aionionOpenMyTeam) window.aionionOpenMyTeam();
@@ -1492,7 +1608,10 @@
 			'</div>',
 			'<div style="padding:14px;background:#ffffff;border-radius:14px;border:1px solid #e2e8f0;">',
 			'  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px;">',
-			'    <span style="font-size:13px;font-weight:700;color:#0f172a;">Cycle Summary</span>',
+			'    <div style="display:flex;align-items:center;gap:6px;">',
+			'      <span style="font-size:13px;font-weight:700;color:#0f172a;">Cycle Summary</span>',
+			'      <button id="aion-grace-info-btn" type="button" aria-label="Grace rules info" style="width:18px;height:18px;border-radius:9999px;border:1px solid #cbd5e1;background:#f8fafc;color:#475569;font-size:11px;font-weight:700;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;">i</button>',
+			'    </div>',
 			'    <span style="font-size:11px;font-weight:600;color:#64748b;">' + escapeHtml(d.cycle_label) + '</span>',
 			'  </div>',
 			graceBlock,
@@ -2041,6 +2160,8 @@
 			attCycleData = null;
 			checkinHistoryDays = [];
 			checkinHistoryLoadedOnce = false;
+			myRejectionReasons = {};
+			myRejectionReasonsLoaded = false;
 			hasNewUpdates = false;
 			latestSummary = null;
 			currentStamp = null;
@@ -2065,6 +2186,7 @@
 		polishLeavesEmptyState();
 		polishLeaveRequestItems();
 		polishForms();
+		polishRequestDetailModal();
 		polishNotifications();
 		polishProfile();
 
@@ -2090,27 +2212,91 @@
 				tgt.closest("[data-pwa-checkin-history]") ||
 				tgt.closest("[data-pwa-att]") ||
 				tgt.closest("#aion-att-day-dialog") ||
+				tgt.closest("#aion-grace-info-dialog") ||
 				tgt.closest("#aion-reject-reason-dialog") ||
+				tgt.closest("[data-aion-rej-box]") ||
 				tgt.closest("#team-attendance-page-container")
 			)) {
 				continue;
 			}
-			window.addEventListener("aionion:manager-ready", scheduleScan);
-			window.addEventListener("hrms:refresh-data", function () {
-				checkinHistoryLoadedOnce = false;
-				if (isCheckinHistoryRoute()) loadCheckinHistoryGrouped(false);
-				scheduleScan();
-			});
-
 			scheduleScan();
 			break;
 		}
 	});
 	mo.observe(document.body, { subtree: true, childList: true, characterData: true });
 
+	function ensureMyRejectionReasonsLoaded(force) {
+		if (isLoginRoute()) return;
+		if (myRejectionReasonsLoading) return;
+		if (myRejectionReasonsLoaded && !force) return;
+		myRejectionReasonsLoading = true;
+		fetch("/api/method/hrms_custom.api.pwa_sync.get_my_rejection_reasons", {
+			method: "POST",
+			headers: { "Content-Type": "application/json", "X-Frappe-CSRF-Token": getCsrf() },
+		})
+			.then(function (r) { return r.ok ? r.json() : null; })
+			.then(function (res) {
+				myRejectionReasonsLoading = false;
+				myRejectionReasonsLoaded = true;
+				var msg = res && res.message;
+				if (msg && msg.by_docname) {
+					myRejectionReasons = msg.by_docname;
+					polishRequestDetailModal();
+				}
+			})
+			.catch(function () {
+				myRejectionReasonsLoading = false;
+			});
+	}
+
+	function polishRequestDetailModal() {
+		var modals = document.querySelectorAll("ion-modal");
+		if (!modals || !modals.length) return;
+		modals.forEach(function (modal) {
+			var txt = modal.textContent || "";
+			if (txt.indexOf("Attendance Request") === -1 && txt.indexOf("Leave Request") === -1 && txt.indexOf("Leave Application") === -1) {
+				return;
+			}
+			var idMatch = txt.match(/\b(HR-ARQ-[A-Za-z0-9-]+|HR-LAP-[A-Za-z0-9-]+|HR-CMP-[A-Za-z0-9-]+)\b/);
+			if (!idMatch) return;
+			var docId = idMatch[1];
+			if (!myRejectionReasonsLoaded) {
+				ensureMyRejectionReasonsLoaded(false);
+				return;
+			}
+			var reasonText = myRejectionReasons[docId];
+			var existing = modal.querySelector("[data-aion-rej-box='1']");
+			if (!reasonText) {
+				if (existing) existing.remove();
+				return;
+			}
+			if (existing && existing.getAttribute("data-doc-id") === docId) return;
+
+			var rows = modal.querySelectorAll("div, span");
+			var anchorEl = null;
+			for (var i = 0; i < rows.length; i++) {
+				if ((rows[i].textContent || "").trim() === docId) {
+					anchorEl = rows[i].closest(".flex.flex-col.gap-4, .flex.flex-col.gap-3, .flex.flex-col.w-full") || (rows[i].parentElement && rows[i].parentElement.parentElement);
+					break;
+				}
+			}
+			if (!anchorEl) return;
+			if (!existing) {
+				existing = document.createElement("div");
+				existing.setAttribute("data-aion-rej-box", "1");
+				existing.style.cssText = "margin-top:8px;padding:10px 12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;font-size:12px;line-height:1.4;color:#991b1b;width:100%;box-sizing:border-box;";
+				anchorEl.appendChild(existing);
+			}
+			existing.setAttribute("data-doc-id", docId);
+			existing.innerHTML = '<div style="font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.03em;color:#b91c1c;margin-bottom:3px;">Rejection Reason</div><div style="white-space:normal;word-break:break-word;">' + escapeHtml(reasonText) + '</div>';
+		});
+	}
+
 	window.addEventListener("aionion:manager-ready", scheduleScan);
 	window.addEventListener("hrms:refresh-data", function () {
 		checkinHistoryLoadedOnce = false;
+		myRejectionReasonsLoaded = false;
+		ensureMyRejectionReasonsLoaded(true);
 		if (isCheckinHistoryRoute()) loadCheckinHistoryGrouped(false);
 		scheduleScan();
 	});

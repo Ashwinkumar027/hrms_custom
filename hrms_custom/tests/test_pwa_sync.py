@@ -502,11 +502,34 @@ class TestPwaSyncAndOverhaul(IntegrationTestCase):
         self.assertTrue(att_half_name)
         frappe.db.set_value("Attendance", att_half_name, {"half_day_status": "Present", "working_hours": 4.5})
 
+        # 4) 2026-12-09: Rejected Attendance Request should appear in day popup
+        ar_rej = frappe.get_doc({
+            "doctype": "Attendance Request",
+            "employee": self.emp_emp,
+            "reason": "Late In",
+            "from_date": "2026-12-09",
+            "to_date": "2026-12-09",
+            "explanation": "Traffic delay",
+            "company": TEST_COMPANY,
+        })
+        ar_rej.flags.ignore_validate = True
+        ar_rej.insert(ignore_permissions=True)
+        ar_rej.db_set("workflow_state", "Rejected")
+
         # Query as regular employee (must NOT throw 403 PermissionError)
         frappe.set_user(self.emp_user)
+        day_grace = get_my_checkin_day("2026-12-08")
+        self.assertEqual(day_grace["late_status"], "Grace Used")
+        self.assertNotIn("shift_info", day_grace)
+
         day_info = get_my_checkin_day("2026-12-09")
         self.assertNotIn("shift_info", day_info)
         self.assertFalse(day_info["is_future"])
+        self.assertEqual(day_info["late_status"], "Above Time Limit")
+        self.assertTrue(any(r["name"] == ar_rej.name and r["status"] == "Rejected" for r in day_info["requests"]))
+
+        day_leave = get_my_checkin_day("2026-12-10")
+        self.assertTrue(any(l["name"] == half_la.name and l["status"] == "Approved" for l in day_leave["leaves"]))
 
         future_info = get_my_checkin_day(str(add_days(getdate(today()), 5)))
         self.assertTrue(future_info["is_future"])
@@ -516,6 +539,8 @@ class TestPwaSyncAndOverhaul(IntegrationTestCase):
         self.assertEqual(summary["cycle_start"], "2026-11-26")
         self.assertEqual(summary["cycle_end"], "2026-12-25")
         self.assertTrue(summary["grace_enabled"])
+        self.assertEqual(summary["grace_period_mins"], 15)
+        self.assertEqual(summary["grace_time_limit_mins"], 30)
         self.assertEqual(summary["grace_used"], 1)
         self.assertEqual(summary["max_grace_days"], 2)
         self.assertEqual(summary["grace_remaining"], 1)
@@ -746,3 +771,35 @@ class TestPwaSyncAndOverhaul(IntegrationTestCase):
         )
         self.assertIsNotNone(auto_out)
         self.assertEqual(auto_out.custom_auto_closed, 1)
+
+    def test_my_rejection_reasons_returns_only_own_reasons(self):
+        from hrms_custom.api.pwa_sync import action_team_request, get_my_rejection_reasons
+
+        frappe.set_user("Administrator")
+        la = frappe.get_doc({
+            "doctype": "Leave Application",
+            "employee": self.emp_emp,
+            "leave_type": TEST_LEAVE_TYPE,
+            "from_date": "2026-12-21",
+            "to_date": "2026-12-21",
+            "leave_approver": self.lead_user,
+            "status": "Open",
+            "company": TEST_COMPANY,
+        }).insert(ignore_permissions=True)
+
+        frappe.set_user(self.lead_user)
+        action_team_request(
+            doctype="Leave Application",
+            docname=la.name,
+            action="Reject",
+            reason="Please reschedule to next week",
+            expected_modified=str(la.modified),
+        )
+
+        frappe.set_user(self.emp_user)
+        own_res = get_my_rejection_reasons()
+        self.assertEqual(own_res["by_docname"].get(la.name), "Please reschedule to next week")
+
+        frappe.set_user(self.other_user)
+        other_res = get_my_rejection_reasons()
+        self.assertNotIn(la.name, other_res["by_docname"])

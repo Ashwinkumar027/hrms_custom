@@ -191,11 +191,13 @@
 		toast.className = "fixed bottom-6 left-1/2 transform -translate-x-1/2 z-[99999] px-4 py-3 rounded-lg shadow-lg text-sm font-medium flex items-center gap-2 transition-all duration-300";
 		if (isError) {
 			toast.className += " bg-red-600 text-white";
-			toast.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg><span>' + message + '</span>';
+			toast.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg><span></span>';
 		} else {
 			toast.className += " bg-gray-900 text-white";
-			toast.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg><span>' + message + '</span>';
+			toast.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg><span></span>';
 		}
+		var msgSpan = toast.querySelector("span");
+		if (msgSpan) msgSpan.textContent = message == null ? "" : String(message);
 
 		document.body.appendChild(toast);
 		setTimeout(function () {
@@ -641,10 +643,38 @@
 	var lastFetchMy = 0;
 	var isFetchingTeam = false;
 	var isFetchingMy = false;
+	var lastKnownCompUser = null;
+	var lastRenderedSig = "";
+
+	function getCookieUser() {
+		try {
+			var m = document.cookie.match(/(?:^|;\s*)user_id=([^;]+)/);
+			return m ? decodeURIComponent(m[1]) : "";
+		} catch (e) {
+			return "";
+		}
+	}
+
+	function resetCompCachesIfUserChanged() {
+		var currentUser = getCookieUser();
+		if (lastKnownCompUser !== null && lastKnownCompUser !== currentUser) {
+			teamRequestsCache = [];
+			myRequestsCache = [];
+			lastFetchTeam = 0;
+			lastFetchMy = 0;
+			isFetchingTeam = false;
+			isFetchingMy = false;
+			lastRenderedTab = null;
+			lastRenderedSig = "";
+		}
+		lastKnownCompUser = currentUser;
+	}
 
 	function triggerPanelRefresh() {
+		resetCompCachesIfUserChanged();
 		lastFetchTeam = 0;
 		lastFetchMy = 0;
+		lastRenderedSig = "";
 		syncRequestsPanel();
 	}
 
@@ -786,6 +816,7 @@
 	}
 
 	function syncRequestsPanel() {
+		resetCompCachesIfUserChanged();
 		var isHome = window.location.pathname.indexOf("/hrms/home") !== -1 || window.location.pathname === "/hrms" || window.location.pathname === "/hrms/";
 		if (!isHome) return;
 
@@ -797,6 +828,15 @@
 		if (!parentPanel) return;
 
 		var isTeam = (activeTab === "team");
+		if (isTeam && parentPanel.querySelector('[data-pwa-team-requests="1"]')) {
+			var staleRows = parentPanel.querySelectorAll("[data-comp-leave-row]");
+			for (var s = 0; s < staleRows.length; s++) staleRows[s].remove();
+			var staleWrap = parentPanel.querySelector("[data-comp-leave-wrapper]");
+			if (staleWrap) staleWrap.remove();
+			lastRenderedTab = activeTab;
+			lastRenderedSig = "";
+			return;
+		}
 		var tabChanged = (lastRenderedTab !== activeTab);
 		lastRenderedTab = activeTab;
 
@@ -806,6 +846,18 @@
 	}
 
 	function renderRequestsIntoDOM(requests, isTeam, parentPanel, tabContainer) {
+		if (isTeam && parentPanel.querySelector('[data-pwa-team-requests="1"]')) {
+			return;
+		}
+		var sig = (isTeam ? "team" : "my") + "|" + (requests || []).map(function (req) {
+			return (req.name || "") + ":" + (req.modified || "") + ":" + (req.custom_status || "");
+		}).join(",");
+		var existingRowsCount = parentPanel.querySelectorAll("[data-comp-leave-row]").length;
+		if (sig === lastRenderedSig && existingRowsCount === (requests ? requests.length : 0)) {
+			return;
+		}
+		lastRenderedSig = sig;
+
 		var listContainer = parentPanel.querySelector(".flex.flex-col.bg-white.rounded.mt-5");
 		var emptyState = parentPanel.querySelector(".flex.flex-col.items-center.rounded.p-5.text-sm.text-gray-600");
 

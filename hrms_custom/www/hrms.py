@@ -249,6 +249,9 @@ GATE_JS = """
 	// the literal "Locating...") falls into "locating".
 	function findGeoState() {
 		var spans = findCoordSpans();
+		if (!spans || spans.length === 0) {
+			return "no_geo";
+		}
 		for (var i = 0; i < spans.length; i++) {
 			var text = spans[i].textContent || "";
 			if (text.indexOf("Latitude") !== -1) {
@@ -280,6 +283,13 @@ GATE_JS = """
 		var buttons = findConfirmButtons();
 		for (var j = 0; j < buttons.length; j++) {
 			var btn = buttons[j];
+			if (
+				btn.hasAttribute("data-gate-submitting") ||
+				btn.getAttribute("aria-busy") === "true" ||
+				btn.querySelector("svg.animate-spin, .animate-spin")
+			) {
+				continue;
+			}
 			var labelNode = findLabelNode(btn);
 
 			// findLabelNode() falls back to the button itself when it can't
@@ -291,20 +301,19 @@ GATE_JS = """
 				continue;
 			}
 
-			if (!btn.hasAttribute(ORIGINAL_LABEL_ATTR)) {
-				// Only capture once the real label is visible. A pass that
-				// lands before Vue has populated the text would otherwise
-				// permanently store "" and later restore a blank button.
-				var seen = labelNode.textContent || "";
-				if (seen.indexOf("Confirm Check") !== -1) {
+			var seen = labelNode.textContent || "";
+			if (seen.indexOf("Confirm Check") !== -1) {
+				if (btn.getAttribute(ORIGINAL_LABEL_ATTR) !== seen) {
 					btn.setAttribute(ORIGINAL_LABEL_ATTR, seen);
-				} else {
-					continue;
 				}
+			} else if (!btn.hasAttribute(ORIGINAL_LABEL_ATTR)) {
+				continue;
 			}
 			var original = btn.getAttribute(ORIGINAL_LABEL_ATTR);
 
-			if (state === "resolved") {
+			if (state === "no_geo") {
+				if (labelNode.textContent !== original) labelNode.textContent = original;
+			} else if (state === "resolved") {
 				if (btn.disabled) btn.disabled = false;
 				if (labelNode.textContent !== original) labelNode.textContent = original;
 			} else if (state === "error") {
@@ -517,11 +526,24 @@ ERROR_TOAST_JS = """
 		}, 15000);
 	}
 
+	function isMutatingFetch(input, init) {
+		var method = (init && init.method ? String(init.method) : "GET").toUpperCase();
+		if (method !== "POST" && method !== "PUT" && method !== "DELETE") return false;
+		var url = typeof input === "string" ? input : (input && input.url) || "";
+		if (url.indexOf("get_pwa_sync_stamp") !== -1 || url.indexOf("get_") !== -1) {
+			if (url.indexOf("save") === -1 && url.indexOf("submit") === -1 && url.indexOf("cancel") === -1 && url.indexOf("workflow") === -1) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	var originalFetch = window.fetch;
-	window.fetch = function () {
+	window.fetch = function (input, init) {
+		var isMutating = isMutatingFetch(input, init);
 		return originalFetch.apply(this, arguments).then(
 			function (response) {
-				isRequestInFlight = false;
+				if (isMutating) isRequestInFlight = false;
 				if (!response.ok) {
 					// Read a clone so the app's own response.text()/.json()
 					// further down the chain still sees an unconsumed body.
@@ -544,10 +566,13 @@ ERROR_TOAST_JS = """
 							return response;
 						});
 				}
+				if (isMutating) {
+					lastServerMessage = null;
+				}
 				return response;
 			},
 			function (err) {
-				isRequestInFlight = false;
+				if (isMutating) isRequestInFlight = false;
 				lastServerMessage = null;
 				throw err;
 			}
@@ -571,21 +596,19 @@ ERROR_TOAST_JS = """
 
 				if (isGenericToast(text)) {
 					if (hasActiveAccurateError) {
-						// Only one accurate error message should be shown: remove duplicate/generic toasts
-						wrapper.remove();
+						// Only one accurate error message should be shown: hide duplicate/generic toasts without mutating Vue DOM tree
+						wrapper.style.display = "none";
 						break;
 					} else if (lastServerMessage && Date.now() - lastServerMessageAt < MESSAGE_TTL_MS) {
 						p.textContent = lastServerMessage;
 						hasActiveAccurateError = true;
 					} else {
-						// If generic and no server message or already handled, remove generic clutter
-						wrapper.remove();
+						wrapper.style.display = "none";
 						break;
 					}
 				} else if (lastServerMessage && text === lastServerMessage.trim()) {
 					if (hasActiveAccurateError) {
-						// Remove duplicate toast showing the same message
-						wrapper.remove();
+						wrapper.style.display = "none";
 						break;
 					}
 					hasActiveAccurateError = true;
@@ -670,6 +693,17 @@ LEAVE_APPROVAL_GATE_JS = """
 	var currentDoc = { doctype: null, docname: null };
 	var leaveApproverByName = {};
 	var pendingApproverFetch = {};
+	var lastSessionUser = getSessionUser();
+
+	function resetCachesIfUserChanged() {
+		var u = getSessionUser();
+		if (u !== lastSessionUser) {
+			lastSessionUser = u;
+			currentDoc = { doctype: null, docname: null };
+			leaveApproverByName = {};
+			pendingApproverFetch = {};
+		}
+	}
 
 	function parseJsonBody(init) {
 		try {
@@ -744,7 +778,7 @@ LEAVE_APPROVAL_GATE_JS = """
 	function findApprovalButtonsContainer() {
 		var buttons = document.querySelectorAll("button");
 		for (var i = 0; i < buttons.length; i++) {
-			if (buttons[i].closest && buttons[i].closest("[data-pwa-team-requests]")) continue;
+			if (buttons[i].closest && (buttons[i].closest("[data-pwa-team-requests]") || buttons[i].closest("#comp-leave-detail-modal-container"))) continue;
 			var text = (buttons[i].textContent || "").trim();
 			if (text === "Approve") return buttons[i].parentElement;
 		}
@@ -752,6 +786,7 @@ LEAVE_APPROVAL_GATE_JS = """
 	}
 
 	function applyApprovalGate() {
+		resetCachesIfUserChanged();
 		if (currentDoc.doctype !== "Leave Application" || !currentDoc.docname) return;
 
 		var container = findApprovalButtonsContainer();
@@ -842,6 +877,19 @@ ATTENDANCE_APPROVAL_GATE_JS = """
 	var employeeCodeByName = {};
 	var employeeUserByCode = {};
 	var pendingEmployeeUserFetch = {};
+	var lastAttSessionUser = getSessionUser();
+
+	function resetAttCachesIfUserChanged() {
+		var u = getSessionUser();
+		if (u !== lastAttSessionUser) {
+			lastAttSessionUser = u;
+			currentDoc = { doctype: null, docname: null };
+			submitPermissionByName = {};
+			employeeCodeByName = {};
+			employeeUserByCode = {};
+			pendingEmployeeUserFetch = {};
+		}
+	}
 
 	function parseJsonBody(init) {
 		try {
@@ -967,7 +1015,7 @@ ATTENDANCE_APPROVAL_GATE_JS = """
 	function findApprovalButtonsContainer() {
 		var buttons = document.querySelectorAll("button");
 		for (var i = 0; i < buttons.length; i++) {
-			if (buttons[i].closest && buttons[i].closest("[data-pwa-team-requests]")) continue;
+			if (buttons[i].closest && (buttons[i].closest("[data-pwa-team-requests]") || buttons[i].closest("#comp-leave-detail-modal-container"))) continue;
 			var text = (buttons[i].textContent || "").trim();
 			if (text === "Approve") return buttons[i].parentElement;
 		}
@@ -975,6 +1023,7 @@ ATTENDANCE_APPROVAL_GATE_JS = """
 	}
 
 	function applyApprovalGate() {
+		resetAttCachesIfUserChanged();
 		var container = findApprovalButtonsContainer();
 		if (!container) return;
 
@@ -1088,25 +1137,43 @@ CANCEL_PENDING_LEAVE_JS = r"""
 
 	var isApplicantByName = {};
 	var pendingApplicantFetch = {};
+	var lastCancelSessionUser = getSessionUser();
+
+	function resetCancelCachesIfUserChanged() {
+		var u = getSessionUser();
+		if (u !== lastCancelSessionUser) {
+			lastCancelSessionUser = u;
+			isApplicantByName = {};
+			pendingApplicantFetch = {};
+		}
+	}
 
 	function fetchApplicantStatusIfNeeded(docname) {
 		if (docname in isApplicantByName) return;
 		if (pendingApplicantFetch[docname]) return;
 		pendingApplicantFetch[docname] = true;
 
+		var csrfToken = window.csrf_token || (window.frappe && window.frappe.csrf_token) || "";
 		fetch("/api/method/hrms_custom.api.leave_application.get_doc_permissions", {
 			method: "POST",
-			headers: { "Content-Type": "application/json; charset=utf-8" },
+			headers: {
+				"Content-Type": "application/json; charset=utf-8",
+				"X-Frappe-CSRF-Token": csrfToken,
+			},
 			body: JSON.stringify({ doctype: "Leave Application", docname: docname }),
 		})
-			.then(function (r) { return r.json(); })
+			.then(function (r) {
+				if (!r.ok) throw new Error("HTTP " + r.status);
+				return r.json();
+			})
 			.then(function (data) {
 				if (data && data.message) {
 					isApplicantByName[docname] = Boolean(data.message.is_applicant);
 					scheduleScan();
 				}
 			})
-			.catch(function () {
+			.catch(function () {})
+			.finally(function () {
 				delete pendingApplicantFetch[docname];
 			});
 	}
@@ -1190,7 +1257,7 @@ CANCEL_PENDING_LEAVE_JS = r"""
 					modal.dismiss();
 				}
 
-				if (window.location.pathname.indexOf("/hrms/leave/") !== -1) {
+				if (window.location.pathname.indexOf("/hrms/leave-applications/") !== -1 || window.location.pathname.indexOf("/hrms/leave/") !== -1) {
 					window.history.back();
 				}
 
@@ -1226,6 +1293,7 @@ CANCEL_PENDING_LEAVE_JS = r"""
 	}
 
 	function applyCancelButtons() {
+		resetCancelCachesIfUserChanged();
 		// 1. RequestActionSheet modal
 		var sheet = findLeaveSheet();
 		if (sheet) {
@@ -1307,9 +1375,10 @@ CANCEL_PENDING_LEAVE_JS = r"""
 			}
 		}
 
-		// 2. FormView detail view (/hrms/leave/<name>)
-		if (window.location.pathname.indexOf("/hrms/leave/") !== -1 && window.location.pathname.indexOf("/hrms/leave/new") === -1) {
-			var m = window.location.pathname.match(/\/hrms\/leave\/([^\/?#]+)/);
+		// 2. FormView detail view (/hrms/leave-applications/<name> or /hrms/leave/<name>)
+		var p = window.location.pathname;
+		if ((p.indexOf("/hrms/leave-applications/") !== -1 || p.indexOf("/hrms/leave/") !== -1) && p.indexOf("/new") === -1) {
+			var m = p.match(/\/hrms\/leave(?:-applications)?\/([^\/?#]+)/);
 			if (m && m[1]) {
 				var formDocname = decodeURIComponent(m[1]);
 				if (!(formDocname in isApplicantByName)) {
@@ -1388,7 +1457,8 @@ OPTIONAL_LEAVE_PWA_JS = r"""
 	}
 
 	function handleOptionalLeaveForm() {
-		if (window.location.pathname.indexOf("/hrms/leave/") === -1) return;
+		var p = window.location.pathname;
+		if (p.indexOf("/hrms/leave-applications/") === -1 && p.indexOf("/hrms/leave/") === -1) return;
 
 		var selectedType = getLeaveTypeInputValue();
 		var halfDayEl = findHalfDayContainer();

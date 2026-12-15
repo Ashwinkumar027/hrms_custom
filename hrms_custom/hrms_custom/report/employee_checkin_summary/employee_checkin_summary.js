@@ -99,28 +99,10 @@ frappe.query_reports["Employee Checkin Summary"] = {
             }
         }
 
-        // 3c. Attendance Status Badge
-        if (column.fieldname === "attendance_status" && data.attendance_status) {
-            const st = String(data.attendance_status).trim();
-            if (st === "Absent" || st === "Leave Without Pay" || st.startsWith("Missing Out")) {
-                value = "<span style='background: #e74c3c; color: #ffffff; padding: 2px 7px; border-radius: 4px; font-weight: 700; font-size: 10.5px;'>" + frappe.utils.escape_html(st) + "</span>";
-            } else if (st.includes("(Pending)")) {
-                value = "<span style='background: #fff5f5; color: #e74c3c; border: 1px dashed #e74c3c; padding: 2px 7px; border-radius: 4px; font-weight: 600; font-size: 10.5px;'>" + frappe.utils.escape_html(st) + "</span>";
-            } else if (st.startsWith("Half-Day")) {
-                value = "<span style='background: #fef2f2; color: #b91c1c; border: 1px solid #fca5a5; padding: 2px 7px; border-radius: 4px; font-weight: 700; font-size: 10.5px;'>" + frappe.utils.escape_html(st) + "</span>";
-            } else if (st === "Present" || st === "Present (Grace)" || st === "Work From Home") {
-                value = "<span style='background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0; padding: 2px 7px; border-radius: 4px; font-weight: 700; font-size: 10.5px;'>" + frappe.utils.escape_html(st) + "</span>";
-            } else if (st === "Regularized" || st === "On Duty" || st.includes("(Approved)")) {
-                value = "<span style='background: #f0fdfa; color: #0f766e; border: 1px solid #99f6e4; padding: 2px 7px; border-radius: 4px; font-weight: 600; font-size: 10.5px;'>" + frappe.utils.escape_html(st) + "</span>";
-            } else if (st === "Unmarked") {
-                value = "<span style='color: #64748b; font-size: 11px;'>Unmarked</span>";
-            }
-        }
-
         // 4. Working Hours styling
         if (column.fieldname === "working_hours") {
             if (data.working_hours && data.working_hours !== "-") {
-                value = "<span style='font-weight: 600; color: #1e293b; font-size: 11.5px;'>" + data.working_hours + "</span>";
+                value = "<span style='font-weight: 600; color: #1e293b; font-size: 11.5px;'>" + frappe.utils.escape_html(data.working_hours) + "</span>";
             } else {
                 value = "<span style='color: #cbd5e1;'>-</span>";
             }
@@ -135,8 +117,8 @@ frappe.query_reports["Employee Checkin Summary"] = {
                 const lon = parseFloat(parts[1].trim());
                 if (!isNaN(lat) && !isNaN(lon) && lat !== 0 && lon !== 0) {
                     const shortCoords = `${lat.toFixed(4)}, ${lon.toFixed(4)}`;
-                    const mapsUrl = `https://www.google.com/maps?q=${lat},${lon}`;
-                    value = `<a href="${mapsUrl}" target="_blank" rel="noopener noreferrer" style="color: #0284c7; text-decoration: none; font-weight: 500; font-size: 11px; display: inline-flex; align-items: center; gap: 3px;" title="Open in Google Maps (${raw})">📍 ${shortCoords}</a>`;
+                    const mapsUrl = `https://www.google.com/maps?q=${encodeURIComponent(lat + "," + lon)}`;
+                    value = `<a href="${mapsUrl}" target="_blank" rel="noopener noreferrer" style="color: #0284c7; text-decoration: none; font-weight: 500; font-size: 11px; display: inline-flex; align-items: center; gap: 3px;" title="Open in Google Maps (${frappe.utils.escape_html(raw)})">📍 ${frappe.utils.escape_html(shortCoords)}</a>`;
                 }
             }
         }

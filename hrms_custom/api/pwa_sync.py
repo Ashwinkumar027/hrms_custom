@@ -5,7 +5,7 @@ from datetime import datetime, timedelta
 
 import frappe
 from frappe import _
-from frappe.model.workflow import apply_workflow
+from frappe.model.workflow import WorkflowPermissionError, apply_workflow
 from frappe.utils import cint, flt, format_date, get_datetime, getdate, today
 from werkzeug.wrappers import Response
 
@@ -96,7 +96,7 @@ def _get_home_checkin_summary(employee: str | None) -> dict:
     latest = frappe.db.get_value(
         "Employee Checkin",
         {"employee": employee},
-        ["name", "employee", "log_type", "time", "custom_validated_shift_location", "shift", "device_id", "custom_auto_closed"],
+        ["name", "employee", "log_type", "time", "custom_validated_shift_location", "shift", "shift_start", "shift_actual_end", "device_id", "custom_auto_closed"],
         order_by="time desc",
         as_dict=True,
     )
@@ -114,7 +114,7 @@ def _get_home_checkin_summary(employee: str | None) -> dict:
             latest = frappe.db.get_value(
                 "Employee Checkin",
                 {"employee": employee},
-                ["name", "employee", "log_type", "time", "custom_validated_shift_location", "shift", "device_id", "custom_auto_closed"],
+                ["name", "employee", "log_type", "time", "custom_validated_shift_location", "shift", "shift_start", "shift_actual_end", "device_id", "custom_auto_closed"],
                 order_by="time desc",
                 as_dict=True,
             )
@@ -601,7 +601,7 @@ def get_team_requests_unified(
         if status_key == "Pending":
             cl_cond = _build_pending_conditions(has_leave_wf)["Compensatory Leave Request"]
         elif status_key == "Approved":
-            cl_cond = "docstatus = 1 OR custom_status = 'Approved'"
+            cl_cond = "(docstatus = 1 OR custom_status = 'Approved')"
         elif status_key == "Rejected":
             cl_cond = "custom_status = 'Rejected' AND docstatus != 2"
         else:
@@ -618,7 +618,7 @@ def get_team_requests_unified(
                    half_day, docstatus, custom_status, reason, modified, creation
             FROM `tabCompensatory Leave Request`
             WHERE employee IN ({placeholders})
-              AND {cl_cond}
+              AND ({cl_cond})
             ORDER BY creation {order_dir}
             LIMIT %s
             """,
@@ -672,10 +672,14 @@ def get_team_requests_unified(
                 continue
             key = (it["employee"], it["request_type"], it["from_date"])
             if key not in bal_cache:
+                prev_ignore_perms = getattr(frappe.flags, "ignore_permissions", False)
+                frappe.flags.ignore_permissions = True
                 try:
                     bal_cache[key] = flt(get_leave_balance_on(it["employee"], it["request_type"], it["from_date"]), 2)
                 except Exception:
                     bal_cache[key] = 0.0
+                finally:
+                    frappe.flags.ignore_permissions = prev_ignore_perms
             bal = bal_cache[key]
             it["leave_balance"] = bal
             it["insufficient_balance"] = bool(flt(it["total_days"]) > bal)
@@ -707,7 +711,7 @@ def action_team_request(
     if doctype == "Compensatory Leave Request":
         if action == "Approve":
             return approve_compensatory_leave_request(docname=docname, expected_modified=expected_modified)
-        return reject_compensatory_leave_request(docname=docname, reason=reason)
+        return reject_compensatory_leave_request(docname=docname, reason=reason, expected_modified=expected_modified)
 
     table_name = ALLOWED_TEAM_REQUEST_DOCTYPES[doctype]
     frappe.db.sql(f"SELECT name FROM `{table_name}` WHERE name = %s FOR UPDATE", (docname,))
@@ -732,16 +736,21 @@ def action_team_request(
     if doctype == "Attendance Request":
         if getattr(doc, "workflow_state", None) in ("Approved", "Rejected", "Cancelled"):
             frappe.throw(_("This request has already been processed."))
-        if reason and str(reason).strip():
-            doc.add_comment("Comment", text=_("Rejection Reason: {0}").format(str(reason).strip()) if action == "Reject" else str(reason).strip())
         # Workflow state transition calls validate/before_submit including payroll lock & quota checks.
         try:
             apply_workflow(doc, action)
-        except frappe.PermissionError:
-            # Explicit manager authorization already verified above; run with submit rights for reports_to approvers lacking DocPerm.
-            if not frappe.has_permission(doctype, "write", doc=doc):
-                doc.flags.ignore_permissions = True
-            apply_workflow(doc, action)
+        except (frappe.PermissionError, WorkflowPermissionError):
+            # Explicit manager authorization already verified above; allow reports_to / leave_approver
+            # transition without granting arbitrary permissions outside this call.
+            prev_ignore_perms = getattr(frappe.flags, "ignore_permissions", False)
+            frappe.flags.ignore_permissions = True
+            doc.flags.authorized_manager_transition = True
+            try:
+                apply_workflow(doc, action)
+            finally:
+                frappe.flags.ignore_permissions = prev_ignore_perms
+        if reason and str(reason).strip():
+            doc.add_comment("Comment", text=_("Rejection Reason: {0}").format(str(reason).strip()) if action == "Reject" else str(reason).strip())
         return {"status": "Approved" if action == "Approve" else "Rejected", "doctype": doctype, "docname": doc.name}
 
     # Leave Application (does NOT have a Workflow; CustomLeaveApplication._auto_submit_after_decision may submit on save)
@@ -791,11 +800,161 @@ def get_my_checkin_day(date: str | None = None):
         }
 
     data = _build_checkin_log_data(employee, date_obj)
-    # Remove raw shift name / start-end times per UI requirement.
-    data.pop("shift_info", None)
+    shift_info = data.pop("shift_info", None)
+
+    data["late_status"] = _compute_day_late_status(date_obj, data, shift_info)
+    data["first_in_12h"] = _fmt_time_12h(data.get("first_in"))
+    data["last_out_12h"] = _fmt_time_12h(data.get("last_out"))
+    day_leaves, day_reqs = _get_day_leaves_and_requests(employee, date_obj)
+    data["leaves"] = day_leaves
+    data["requests"] = day_reqs
     data["date"] = str(date_obj)
     data["is_future"] = False
     return data
+
+
+def _compute_day_late_status(date_obj, data: dict, shift_info: dict | None) -> str | None:
+    first_in = data.get("first_in")
+    att_name = data.get("attendance_name")
+    att = (
+        frappe.db.get_value(
+            "Attendance",
+            att_name,
+            ["custom_late_grace_used", "custom_late_lop_applied", "custom_permission_regularized", "custom_permission_type"],
+            as_dict=True,
+        )
+        if att_name
+        else None
+    )
+
+    in_dt = get_datetime(data["first_in_dt"]) if data.get("first_in_dt") else None
+    if not in_dt and first_in:
+        in_dt = get_datetime(f"{date_obj} {first_in}:00" if len(str(first_in)) == 5 else f"{date_obj} {first_in}")
+
+    start_dt = None
+    grace_dt = None
+    lop_dt = None
+    late_enabled = bool(shift_info and cint(shift_info.get("enable_late_entry_marking")) == 1)
+    if late_enabled and shift_info.get("start_time"):
+        start_dt = get_datetime(shift_info["shift_start_dt"]) if shift_info.get("shift_start_dt") else get_datetime(f"{date_obj} {shift_info['start_time']}")
+        if shift_info.get("grace_cutoff_dt"):
+            grace_dt = get_datetime(shift_info["grace_cutoff_dt"])
+        elif shift_info.get("grace_cutoff"):
+            grace_dt = get_datetime(f"{date_obj} {shift_info['grace_cutoff']}:00")
+            if shift_info.get("is_night") and grace_dt < start_dt:
+                grace_dt += timedelta(days=1)
+        if shift_info.get("lop_cutoff_dt"):
+            lop_dt = get_datetime(shift_info["lop_cutoff_dt"])
+        elif shift_info.get("lop_cutoff"):
+            lop_dt = get_datetime(f"{date_obj} {shift_info['lop_cutoff']}:00")
+            if shift_info.get("is_night") and lop_dt < start_dt:
+                lop_dt += timedelta(days=1)
+
+    if att and cint(att.custom_permission_regularized) == 1 and (att.custom_permission_type or "").strip().lower() == "late in":
+        return "Regularized"
+    if any(r.get("status") == "Approved" and (r.get("reason") or "").strip().lower() in ("regularization", "late in", "on duty", "work from home") for r in (data.get("requests") or [])):
+        return "Regularized"
+    if att and cint(att.custom_late_lop_applied) == 1:
+        if in_dt and lop_dt and in_dt >= lop_dt:
+            return "Above Time Limit"
+        return "Grace Exceeded"
+    if att and cint(att.custom_late_grace_used) == 1:
+        return "Grace Used"
+    if not first_in:
+        return None
+    if not late_enabled:
+        return "On Time"
+    if in_dt and lop_dt and in_dt >= lop_dt:
+        return "Above Time Limit"
+    if in_dt and grace_dt and in_dt >= grace_dt:
+        grace_info = data.get("grace_info") or {}
+        used_dates = [str(x) for x in (grace_info.get("grace_dates") or [])]
+        if str(date_obj) not in used_dates and cint(grace_info.get("used_count")) >= cint(grace_info.get("max_grace_days")):
+            return "Grace Exceeded"
+        return "Grace Used"
+    return "On Time"
+
+
+def _get_day_leaves_and_requests(employee: str, date_obj) -> tuple[list[dict], list[dict]]:
+    leaves_out: list[dict] = []
+    reqs_out: list[dict] = []
+
+    has_wf = _has_leave_workflow_state()
+    la_fields = ["name", "leave_type", "status", "half_day", "docstatus"] + (["workflow_state"] if has_wf else [])
+    for la in frappe.get_all(
+        "Leave Application",
+        filters={
+            "employee": employee,
+            "docstatus": ["in", [0, 1]],
+            "from_date": ["<=", date_obj],
+            "to_date": [">=", date_obj],
+        },
+        fields=la_fields,
+        order_by="creation desc",
+    ):
+        eff = (la.get("workflow_state") or la.status) if has_wf else la.status
+        if eff == "Cancelled" or la.status == "Cancelled":
+            continue
+        if eff == "Approved" or la.docstatus == 1:
+            norm = "Approved"
+        elif eff == "Rejected" or la.status == "Rejected":
+            norm = "Rejected"
+        else:
+            norm = "Pending"
+        leaves_out.append({
+            "name": la.name,
+            "leave_type": la.leave_type,
+            "status": norm,
+            "half_day": cint(la.half_day),
+        })
+
+    for ar in frappe.get_all(
+        "Attendance Request",
+        filters={
+            "employee": employee,
+            "docstatus": ["in", [0, 1]],
+            "from_date": ["<=", date_obj],
+            "to_date": [">=", date_obj],
+        },
+        fields=["name", "reason", "workflow_state", "docstatus"],
+        order_by="creation desc",
+    ):
+        wf = (ar.workflow_state or "").strip()
+        if wf == "Cancelled":
+            continue
+        norm = "Approved" if ar.docstatus == 1 else ("Rejected" if wf == "Rejected" else "Pending")
+        reqs_out.append({
+            "doctype": "Attendance Request",
+            "name": ar.name,
+            "reason": ar.reason or "Attendance Request",
+            "status": norm,
+        })
+
+    clr_meta = frappe.get_meta("Compensatory Leave Request")
+    clr_fields = ["name", "leave_type", "docstatus"] + (["custom_status"] if clr_meta.has_field("custom_status") else [])
+    for clr in frappe.get_all(
+        "Compensatory Leave Request",
+        filters={
+            "employee": employee,
+            "docstatus": ["in", [0, 1]],
+            "work_from_date": ["<=", date_obj],
+            "work_end_date": [">=", date_obj],
+        },
+        fields=clr_fields,
+        order_by="creation desc",
+    ):
+        cs = (clr.get("custom_status") or "").strip()
+        if cs == "Cancelled":
+            continue
+        norm = "Approved" if (clr.docstatus == 1 or cs == "Approved") else ("Rejected" if cs == "Rejected" else "Pending")
+        reqs_out.append({
+            "doctype": "Compensatory Leave Request",
+            "name": clr.name,
+            "reason": f"Comp-Off Credit ({clr.leave_type})",
+            "status": norm,
+        })
+
+    return leaves_out, reqs_out
 
 
 @frappe.whitelist()
@@ -919,10 +1078,10 @@ def get_my_attendance_cycle_summary(ref_date: str | None = None):
             grace_used += 1
 
         if is_late_lop:
-            in_hms = _fmt_hms(att.in_time)
-            day_shift_info = _resolve_shift_info(employee, cur, att.shift) if att.shift else shift_info
-            day_cutoff = day_shift_info.get("lop_cutoff") if day_shift_info else lop_cutoff_time
-            if in_hms and day_cutoff and in_hms > day_cutoff:
+            in_dt_val = get_datetime(att.in_time) if att.in_time else None
+            day_shift_info = _resolve_shift_info(employee, cur, att.shift) if att.shift else _resolve_shift_info(employee, cur)
+            day_cutoff_dt = get_datetime(day_shift_info["lop_cutoff_dt"]) if (day_shift_info and day_shift_info.get("lop_cutoff_dt")) else None
+            if in_dt_val and day_cutoff_dt and in_dt_val >= day_cutoff_dt:
                 above_time_limit_count += 1
             else:
                 exceeded_grace_count += 1
@@ -964,6 +1123,20 @@ def get_my_attendance_cycle_summary(ref_date: str | None = None):
         cur += timedelta(days=1)
 
     grace_remaining = max(0, max_grace_days - grace_used) if grace_enabled else 0
+    grace_period_mins = 0
+    grace_time_limit_mins = 0
+    if grace_enabled and shift_info and shift_info.get("start_time"):
+        s_dt = get_datetime(f"{shift_ref_date} {shift_info['start_time']}")
+        if shift_info.get("grace_cutoff"):
+            g_dt = get_datetime(f"{shift_ref_date} {shift_info['grace_cutoff']}:00")
+            if g_dt < s_dt:
+                g_dt += timedelta(days=1)
+            grace_period_mins = max(0, int(round((g_dt - s_dt).total_seconds() / 60.0)))
+        if shift_info.get("lop_cutoff"):
+            l_dt = get_datetime(f"{shift_ref_date} {shift_info['lop_cutoff']}:00")
+            if l_dt < s_dt:
+                l_dt += timedelta(days=1)
+            grace_time_limit_mins = max(0, int(round((l_dt - s_dt).total_seconds() / 60.0)))
 
     return {
         "cycle_start": str(c_start),
@@ -972,6 +1145,8 @@ def get_my_attendance_cycle_summary(ref_date: str | None = None):
         "prev_ref_date": str(prev_ref),
         "next_ref_date": str(next_ref),
         "grace_enabled": grace_enabled,
+        "grace_period_mins": grace_period_mins,
+        "grace_time_limit_mins": grace_time_limit_mins,
         "grace_used": grace_used,
         "max_grace_days": max_grace_days,
         "grace_remaining": grace_remaining,
@@ -1073,3 +1248,62 @@ def get_my_checkin_history_grouped(limit_days: int | str = 30, offset_days: int 
         })
 
     return {"days": days_out, "has_more": has_more}
+
+
+@frappe.whitelist()
+def get_my_rejection_reasons() -> dict:
+    """Return rejection reasons for the logged-in employee's Leave Applications, Attendance Requests, and Comp-Offs."""
+    from frappe.utils import strip_html_tags
+
+    user = _require_authenticated_user()
+    current_employee = _get_employee_for_user(user)
+    if not current_employee:
+        return {"by_docname": {}}
+
+    owned_names: set[str] = set()
+    for dt in ("Leave Application", "Attendance Request", "Compensatory Leave Request"):
+        for n in frappe.get_all(
+            dt,
+            filters={"employee": current_employee},
+            pluck="name",
+            limit=200,
+            order_by="modified desc",
+        ):
+            owned_names.add(n)
+
+    by_docname: dict[str, str] = {}
+    if owned_names:
+        comments = frappe.get_all(
+            "Comment",
+            filters={
+                "reference_doctype": ["in", ["Leave Application", "Attendance Request", "Compensatory Leave Request"]],
+                "reference_name": ["in", list(owned_names)],
+                "comment_type": "Comment",
+                "content": ["like", "%Rejection Reason:%"],
+            },
+            fields=["reference_name", "content"],
+            order_by="creation desc",
+            limit=200,
+        )
+        for c in comments:
+            if c.reference_name in by_docname:
+                continue
+            plain = strip_html_tags(c.content or "").strip()
+            idx = plain.find("Rejection Reason:")
+            if idx != -1:
+                plain = plain[idx + len("Rejection Reason:"):].strip()
+            if plain:
+                by_docname[c.reference_name] = plain
+
+    clr_meta = frappe.get_meta("Compensatory Leave Request")
+    if clr_meta.has_field("custom_rejection_reason"):
+        for r in frappe.get_all(
+            "Compensatory Leave Request",
+            filters={"employee": current_employee, "custom_rejection_reason": ["is", "set"]},
+            fields=["name", "custom_rejection_reason"],
+            limit=100,
+        ):
+            if r.name not in by_docname and (r.custom_rejection_reason or "").strip():
+                by_docname[r.name] = r.custom_rejection_reason.strip()
+
+    return {"by_docname": by_docname}

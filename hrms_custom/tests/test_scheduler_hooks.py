@@ -59,13 +59,13 @@ class TestSchedulerHooks(IntegrationTestCase):
         )
 
     def test_c_process_late_deductions_in_monthly(self):
-        """Test c: process_late_deductions is still in scheduler_events['monthly']."""
+        """Test c: legacy process_late_deductions is unhooked from scheduler_events['monthly']."""
         events = getattr(hooks, "scheduler_events", {})
         monthly = events.get("monthly", [])
-        self.assertIn(
+        self.assertNotIn(
             self.PROCESS_LATE_DEDUCTIONS,
             monthly,
-            f"'{self.PROCESS_LATE_DEDUCTIONS}' must be in scheduler_events['monthly']",
+            f"'{self.PROCESS_LATE_DEDUCTIONS}' must not be in scheduler_events['monthly']",
         )
 
     def test_d_every_scheduler_entry_resolves(self):

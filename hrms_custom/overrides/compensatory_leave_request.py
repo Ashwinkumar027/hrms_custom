@@ -89,6 +89,24 @@ def _send_compoff_notification(to_user, subject, message, ref_name, from_user=No
 
 class CustomCompensatoryLeaveRequest(CompensatoryLeaveRequest):
     def validate(self):
+        if self.flags.get("allow_status_update") and self.custom_status in ("Rejected", "Cancelled"):
+            if self.is_new():
+                frappe.throw(_("Cannot reject or cancel an unsaved Compensatory Leave Request."), frappe.ValidationError)
+            for df in self.meta.fields:
+                if df.fieldname and df.fieldname not in ("custom_status", "custom_rejection_reason") and df.fieldtype not in (
+                    "Section Break",
+                    "Column Break",
+                    "Tab Break",
+                    "HTML",
+                    "Button",
+                ):
+                    if self.has_value_changed(df.fieldname):
+                        frappe.throw(
+                            _("Cannot modify field {0} during status update.").format(df.label or df.fieldname),
+                            frappe.ValidationError,
+                        )
+            return
+
         if not self.flags.get("allow_status_update") and not self.is_new():
             prev_status = frappe.db.get_value("Compensatory Leave Request", self.name, "custom_status")
             if prev_status in ("Rejected", "Cancelled"):
@@ -241,7 +259,7 @@ class CustomCompensatoryLeaveRequest(CompensatoryLeaveRequest):
         day_start_dt = get_datetime(f"{d_str} 00:00:00")
         day_end_dt = get_datetime(f"{d_str} 23:59:59")
         is_night = False
-        if st and st.start_time and st.end_time:
+        if st and st.start_time is not None and st.end_time is not None:
             start_dt = get_datetime(f"{d_str} {st.start_time}")
             end_dt = get_datetime(f"{d_str} {st.end_time}")
             is_night = end_dt <= start_dt
@@ -305,7 +323,13 @@ class CustomCompensatoryLeaveRequest(CompensatoryLeaveRequest):
             return None
         last_out = outs[-1]
         hrs = round((last_out.time - first_in.time).total_seconds() / 3600.0, 2)
-        return {"hours": hrs, "in_time": first_in.time, "out_time": last_out.time, "shift": first_in.shift}
+        return {
+            "hours": hrs,
+            "in_time": first_in.time,
+            "out_time": last_out.time,
+            "shift": first_in.shift,
+            "log_names": [l.name for l in logs],
+        }
 
     def _has_ar_for_date(self, d, include_pending=False):
         docstatuses = [0, 1] if include_pending else [1]
@@ -380,6 +404,13 @@ class CustomCompensatoryLeaveRequest(CompensatoryLeaveRequest):
                             ),
                             frappe.ValidationError,
                         )
+                    if punch["hours"] < full_t and not has_ar and (not self.half_day or getdate(self.half_day_date) != curr):
+                        frappe.throw(
+                            _("You only worked {0}h on {1} (Half Day). Please mark Half Day for this date.").format(
+                                punch["hours"], format_date(curr)
+                            ),
+                            frappe.ValidationError,
+                        )
                 elif not has_ar:
                     frappe.throw(
                         _("No valid check-in/out punches or Attendance found for {0}.").format(format_date(curr)),
@@ -414,6 +445,15 @@ class CustomCompensatoryLeaveRequest(CompensatoryLeaveRequest):
                     att_doc.flags.ignore_validate = True
                     att_doc.insert(ignore_permissions=True)
                     att_doc.submit()
+                    if punch.get("log_names"):
+                        frappe.db.sql(
+                            """
+                            UPDATE `tabEmployee Checkin`
+                            SET attendance = %s
+                            WHERE name IN %s AND (attendance IS NULL OR attendance = '')
+                            """,
+                            (att_doc.name, tuple(punch["log_names"])),
+                        )
                 elif not self._has_ar_for_date(curr, include_pending=False):
                     frappe.throw(
                         _("Cannot approve Comp-Off for {0}: no submitted Attendance or verified punches found.").format(format_date(curr)),
@@ -422,6 +462,7 @@ class CustomCompensatoryLeaveRequest(CompensatoryLeaveRequest):
             curr = add_days(curr, 1)
 
     def on_submit(self):
+        frappe.db.sql("SELECT name FROM `tabEmployee` WHERE name = %s FOR UPDATE", (self.employee,))
         company = frappe.db.get_value("Employee", self.employee, "company")
         date_difference = date_diff(self.work_end_date, self.work_from_date) + 1
         if self.half_day:
@@ -438,6 +479,14 @@ class CustomCompensatoryLeaveRequest(CompensatoryLeaveRequest):
             frappe.throw(msg, title=_("No Leave Period Found"))
 
         lp = leave_period[0]
+        if getdate(comp_leave_valid_from) > getdate(lp.to_date):
+            frappe.throw(
+                _("Compensatory leave validity start date {0} falls after the active Leave Period end date {1}.").format(
+                    format_date(comp_leave_valid_from), format_date(lp.to_date)
+                ),
+                frappe.ValidationError,
+            )
+
         leave_allocation = self._get_period_allocation(lp)
         if leave_allocation:
             if getdate(comp_leave_valid_from) < getdate(leave_allocation.from_date):
@@ -449,7 +498,7 @@ class CustomCompensatoryLeaveRequest(CompensatoryLeaveRequest):
             leave_allocation.db_set("total_leaves_allocated", leave_allocation.total_leaves_allocated)
             create_additional_leave_ledger_entry(leave_allocation, date_difference, comp_leave_valid_from)
         else:
-            alloc_from = min(getdate(comp_leave_valid_from), getdate(lp.to_date))
+            alloc_from = getdate(comp_leave_valid_from)
             is_carry_forward = frappe.db.get_value("Leave Type", self.leave_type, "is_carry_forward")
             allocation = frappe.get_doc({
                 "doctype": "Leave Allocation",
@@ -482,49 +531,68 @@ class CustomCompensatoryLeaveRequest(CompensatoryLeaveRequest):
             )
 
     def _get_period_allocation(self, lp):
-        alloc_name = frappe.db.get_value(
-            "Leave Allocation",
-            {
-                "employee": self.employee,
-                "leave_type": self.leave_type,
-                "from_date": ["<=", lp.to_date],
-                "to_date": [">=", lp.from_date],
-                "docstatus": 1,
-            },
-            "name",
+        rows = frappe.db.sql(
+            """
+            SELECT name
+            FROM `tabLeave Allocation`
+            WHERE employee = %s
+              AND leave_type = %s
+              AND from_date <= %s
+              AND to_date >= %s
+              AND docstatus = 1
+            ORDER BY from_date DESC, name DESC
+            LIMIT 1
+            FOR UPDATE
+            """,
+            (self.employee, self.leave_type, lp.to_date, lp.from_date),
+            as_dict=True,
         )
-        if alloc_name:
-            return frappe.get_doc("Leave Allocation", alloc_name)
+        if rows:
+            return frappe.get_doc("Leave Allocation", rows[0].name)
         return None
 
     def on_cancel(self):
+        frappe.db.sql("SELECT name FROM `tabEmployee` WHERE name = %s FOR UPDATE", (self.employee,))
         self.db_set("custom_status", "Cancelled")
         if self.leave_allocation:
+            from hrms.hr.doctype.leave_application.leave_application import get_leave_balance_on
+
             date_difference = date_diff(self.work_end_date, self.work_from_date) + 1
             if self.half_day:
                 date_difference -= 0.5
+            frappe.db.sql("SELECT name FROM `tabLeave Allocation` WHERE name = %s FOR UPDATE", (self.leave_allocation,))
             leave_allocation = frappe.get_doc("Leave Allocation", self.leave_allocation)
             if leave_allocation:
-                if flt(leave_allocation.new_leaves_allocated) - date_difference < 0:
-                    used = frappe.get_all(
-                        "Leave Application",
-                        filters={
-                            "employee": self.employee,
-                            "leave_type": self.leave_type,
-                            "docstatus": 1,
-                            "status": "Approved",
-                        },
-                        pluck="name",
-                        limit=5,
+                ledger_row = frappe.db.sql(
+                    """
+                    SELECT COALESCE(SUM(leaves), 0) AS total
+                    FROM `tabLeave Ledger Entry`
+                    WHERE employee = %s
+                      AND leave_type = %s
+                      AND transaction_type = 'Leave Allocation'
+                      AND transaction_name = %s
+                      AND is_expired = 0
+                      AND docstatus = 1
+                    """,
+                    (self.employee, self.leave_type, leave_allocation.name),
+                    as_dict=True,
+                )
+                alloc_balance = flt(ledger_row[0].total) if ledger_row else 0.0
+                current_balance = flt(
+                    get_leave_balance_on(self.employee, self.leave_type, leave_allocation.to_date)
+                )
+                if (
+                    flt(leave_allocation.new_leaves_allocated) - date_difference < 0
+                    or current_balance < date_difference
+                    or alloc_balance < date_difference
+                ):
+                    frappe.throw(
+                        _("Cannot cancel Comp-Off because {0} day(s) of credit have already been consumed or expired.").format(
+                            date_difference
+                        ),
+                        frappe.ValidationError,
                     )
-                    if used:
-                        frappe.throw(
-                            _("Cannot cancel Comp-Off because leave has already been consumed in Leave Application(s): {0}").format(
-                                ", ".join(used)
-                            ),
-                            frappe.ValidationError,
-                        )
-                leave_allocation.new_leaves_allocated = max(0.0, flt(leave_allocation.new_leaves_allocated) - date_difference)
+                leave_allocation.new_leaves_allocated = flt(leave_allocation.new_leaves_allocated) - date_difference
                 leave_allocation.validate()
                 leave_allocation.db_set("new_leaves_allocated", leave_allocation.new_leaves_allocated)
                 leave_allocation.db_set("total_leaves_allocated", leave_allocation.total_leaves_allocated)

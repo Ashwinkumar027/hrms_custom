@@ -434,11 +434,12 @@ def _build_report_rows(filters, employees, group_order, start_date, end_date, le
         att_by_emp_date[(att.employee, d_obj)] = att
         if att.shift:
             shifts_by_emp.setdefault(att.employee, set()).add(att.shift)
-        le = late_exits_by_emp.setdefault(att.employee, {"late": 0, "early": 0})
-        if cint(att.late_entry):
-            le["late"] += 1
-        if cint(att.early_exit):
-            le["early"] += 1
+        if d_obj <= today_date:
+            le = late_exits_by_emp.setdefault(att.employee, {"late": 0, "early": 0})
+            if cint(att.late_entry):
+                le["late"] += 1
+            if cint(att.early_exit):
+                le["early"] += 1
 
     # 2. Leave Applications (Approved & Active Pending; ignore Rejected/Cancelled)
     leave_apps = frappe.get_all(
@@ -498,7 +499,7 @@ def _build_report_rows(filters, employees, group_order, start_date, end_date, le
     approved_requests = {}
     for ar in att_requests:
         wf_state = (ar.workflow_state or "").strip()
-        if ar.docstatus == 0 and wf_state in ("Rejected", "Cancelled"):
+        if ar.docstatus == 0 and wf_state in ("Rejected", "Cancelled", "Draft"):
             continue
         r_reason = (ar.reason or "").strip().lower()
         r_code = REQUEST_REASON_MAP.get(r_reason, (ar.reason or "").strip().upper())
@@ -625,7 +626,7 @@ def _build_report_rows(filters, employees, group_order, start_date, end_date, le
         for d_obj in date_list:
             att = att_by_emp_date.get((emp_doc.name, d_obj))
             in_employment = (not doj or d_obj >= doj) and (not rel or d_obj <= rel)
-            if in_employment:
+            if in_employment and d_obj <= today_date:
                 eligible_days += 1
 
             hol_code = resolve_holiday(emp_doc.name, d_obj) if in_employment else ""
@@ -649,16 +650,17 @@ def _build_report_rows(filters, employees, group_order, start_date, end_date, le
             if not filters.get("summarized_view"):
                 row[d_obj.strftime("%d-%m-%Y")] = outcome["code"]
 
-            emp_present += outcome["present"]
-            emp_paid_leave += outcome["paid_leave"]
-            emp_wo_hol += outcome["wo_holiday"]
-            emp_grace += outcome["grace_used"]
-            emp_lop += outcome["lop_absent"]
-            emp_unmarked += outcome["unmarked"]
+            if in_employment and d_obj <= today_date:
+                emp_present += outcome["present"]
+                emp_paid_leave += outcome["paid_leave"]
+                emp_wo_hol += outcome["wo_holiday"]
+                emp_grace += outcome["grace_used"]
+                emp_lop += outcome["lop_absent"]
+                emp_unmarked += outcome["unmarked"]
 
-            if outcome.get("leave_type_scrub"):
-                k = outcome["leave_type_scrub"]
-                leave_type_counts[k] = leave_type_counts.get(k, 0.0) + outcome["leave_type_days"]
+                if outcome.get("leave_type_scrub"):
+                    k = outcome["leave_type_scrub"]
+                    leave_type_counts[k] = leave_type_counts.get(k, 0.0) + outcome["leave_type_days"]
 
             if outcome.get("pending_doc_key"):
                 pending_doc_keys.add(outcome["pending_doc_key"])
@@ -733,7 +735,7 @@ def _evaluate_day(
     leave_type_days = 0.0
     code = ""
 
-    is_missing_co = bool(att and (cint(att.custom_absent_due_to_missing_checkout) == 1 or att.name in auto_closed_att_names))
+    is_missing_co = bool(att and cint(att.custom_absent_due_to_missing_checkout) == 1)
 
     if att:
         req_name = att.custom_attendance_request or att.attendance_request
@@ -756,6 +758,14 @@ def _evaluate_day(
         elif att.status == "Half Day":
             if is_missing_co:
                 code = "M(CO)"
+                present = 0.5
+                lop_absent = 0.5
+            elif cint(att.custom_late_lop_applied) == 1:
+                code = "HD/LOP"
+                present = 0.5
+                lop_absent = 0.5
+            elif req_code in ("REG", "OD") and not att.leave_application:
+                code = f"HD/{req_code}"
                 present = 0.5
                 lop_absent = 0.5
             elif att.leave_type:
@@ -782,19 +792,9 @@ def _evaluate_day(
                         code = f"HD/{l_code}"
                         present = 0.5
                         paid_leave = 0.5
-            elif cint(att.custom_late_lop_applied) == 1:
-                code = "HD/LOP"
-                present = 0.5
-                lop_absent = 0.5
-            elif req_code in ("REG", "OD"):
-                code = f"HD/{req_code}"
-                present = 0.5
-                lop_absent = 0.5
             else:
-                half_present = att.half_day_status == "Present" or (
-                    att.half_day_status is None and flt(att.working_hours) > 0
-                )
-                code = "HD/P" if half_present else "HD/A"
+                half_present = att.half_day_status == "Present" or flt(att.working_hours) > 0
+                code = "HD/LOP" if half_present else "A"
                 present = 0.5 if half_present else 0.0
                 lop_absent = 0.5 if half_present else 1.0
 
@@ -803,26 +803,32 @@ def _evaluate_day(
             lop_absent = 1.0
 
         elif att.status in ("Present", "Work From Home"):
-            present = 1.0
-            grace_used = 1 if cint(att.custom_late_grace_used) == 1 else 0
-            g_suffix = "(G)" if grace_used else ""
+            if is_missing_co and hol_code and req_code not in ("REG", "OD", "WFH", "WOC"):
+                code = "M(CO)"
+                present = 0.0
+                lop_absent = 0.5
+                wo_holiday = 0.5
+            else:
+                present = 1.0
+                grace_used = 1 if cint(att.custom_late_grace_used) == 1 else 0
+                g_suffix = "(G)" if grace_used else ""
 
-            if (emp, d_obj) in approved_comp_off:
-                code = f"WOC{g_suffix}"
-            elif req_code in ("REG", "OD", "WFH", "WOC"):
-                code = f"{req_code}{g_suffix}"
-            elif cint(att.custom_permission_regularized) == 1:
-                p_type = (att.custom_permission_type or "").strip().lower()
-                if p_type == "late in":
-                    code = "PER/LI"
-                elif p_type == "early out":
-                    code = f"PER/EO{g_suffix}"
+                if (emp, d_obj) in approved_comp_off:
+                    code = f"WOC{g_suffix}"
+                elif req_code in ("REG", "OD", "WFH", "WOC"):
+                    code = f"{req_code}{g_suffix}"
+                elif cint(att.custom_permission_regularized) == 1:
+                    p_type = (att.custom_permission_type or "").strip().lower()
+                    if p_type == "late in":
+                        code = f"PER/LI{g_suffix}"
+                    elif p_type == "early out":
+                        code = f"PER/EO{g_suffix}"
+                    else:
+                        code = f"P{g_suffix}"
+                elif att.status == "Work From Home":
+                    code = f"WFH{g_suffix}"
                 else:
                     code = f"P{g_suffix}"
-            elif att.status == "Work From Home":
-                code = "WFH"
-            else:
-                code = f"P{g_suffix}"
 
     else:
         if hol_code:
@@ -903,6 +909,8 @@ def _get_legend_message(leave_catalog):
     lwp_items = []
     seen_codes = set()
     for info in leave_catalog.values():
+        if (info.get("name") or "").strip().startswith("_Test"):
+            continue
         key = (info["code"], info["is_lwp"])
         if key in seen_codes:
             continue
@@ -912,14 +920,14 @@ def _get_legend_message(leave_catalog):
         else:
             paid_items.append((info["name"], info["code"], paid_style))
 
-    paid_items.append(("Half-Day Paid Leave (0 LOP)", "HD/<L>", "color: #7c3aed; background: #faf5ff; border: 1px solid #f3e8ff; padding: 2px 5px; border-radius: 4px; font-weight: 600;"))
+    paid_items.append(("Half-Day Paid Leave (0 LOP)", "HD/CL", "color: #7c3aed; background: #faf5ff; border: 1px solid #f3e8ff; padding: 2px 5px; border-radius: 4px; font-weight: 600;"))
 
     deduction_items = [
         ("Absent (1.0)", "A", "color: #dc2626; font-weight: 800;"),
         *lwp_items,
         ("Half-Day LOP (0.5)", "HD/LOP", hd_lop_style),
-        ("Missing Checkout (0.5)", "M(CO)", lwp_style),
-        ("Half-Day Leave + Absent (0.5)", "HD/<L>+A", hd_lop_style),
+        ("Missing Checkout (0.5 / 1.0 LOP)", "M(CO)", lwp_style),
+        ("Half-Day Leave + Absent (0.5)", "HD/CL+A", hd_lop_style),
         ("Unmarked Past Day", "UM", "color: #475569; background: #f1f5f9; border: 1px solid #cbd5e1; padding: 2px 5px; border-radius: 4px; font-weight: 600;"),
     ]
 
@@ -928,7 +936,7 @@ def _get_legend_message(leave_catalog):
             "Attendance (Paid)",
             [
                 ("Present", "P", "color: #15803d; font-weight: 700;"),
-                ("Present (Grace Used)", "P(G)", "color: #15803d; background: #f0fdf4; border: 1px solid #bbf7d0; padding: 2px 5px; border-radius: 4px; font-weight: 700;"),
+                ("Present (Grace Used)", "P(G)", "color: #0891b2; background: #ecfeff; border: 1px solid #a5f3fc; padding: 2px 5px; border-radius: 4px; font-weight: 700;"),
                 ("Work From Home", "WFH", "color: #15803d; font-weight: 700;"),
                 ("Weekly Off", "WO", "color: #94a3b8; font-weight: 600;"),
                 ("Holiday", "H", "color: #94a3b8; font-weight: 600;"),
@@ -956,7 +964,12 @@ def _get_legend_message(leave_catalog):
         ),
     ]
 
-    details_html = """
+    import json
+    lwp_codes_json = frappe.utils.escape_html(
+        json.dumps(sorted({info["code"] for info in leave_catalog.values() if info.get("is_lwp") and info.get("code")}))
+    )
+    details_html = f"""
+    <span id="cas-lwp-codes" data-lwp-codes="{lwp_codes_json}" style="display:none;"></span>
     <details style="margin-bottom: 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 8px 14px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 11.5px;">
         <summary style="font-weight: 600; color: #475569; cursor: pointer; user-select: none; outline: none; padding: 2px 0;">
             Attendance Legend & Leave Codes

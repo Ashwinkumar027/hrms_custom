@@ -17,14 +17,21 @@ class MultiLocationEmployeeCheckin(EmployeeCheckin):
     def validate_shift_assigned(self):
         if not self.employee or getattr(self, "custom_auto_closed", 0):
             return
-        has_sa = frappe.db.exists(
+        checkin_date = getdate(self.time) if self.time else getdate()
+        has_sa = frappe.get_all(
             "Shift Assignment",
-            {
+            filters={
                 "employee": self.employee,
                 "docstatus": 1,
                 "status": "Active",
-                "start_date": ["<=", self.time],
+                "start_date": ["<=", checkin_date],
             },
+            or_filters=[
+                ["end_date", ">=", checkin_date],
+                ["end_date", "is", "not set"],
+            ],
+            pluck="name",
+            limit=1,
         )
         if not has_sa:
             frappe.throw(
@@ -54,17 +61,25 @@ class MultiLocationEmployeeCheckin(EmployeeCheckin):
 
         shift_name = self.shift
         if not shift_name:
-            shift_name = frappe.db.get_value(
+            sa_rows = frappe.get_all(
                 "Shift Assignment",
-                {
+                filters={
                     "employee": self.employee,
                     "docstatus": 1,
                     "status": "Active",
                     "start_date": ["<=", checkin_date],
                 },
-                "shift_type",
+                or_filters=[
+                    ["end_date", ">=", checkin_date],
+                    ["end_date", "is", "not set"],
+                ],
+                pluck="shift_type",
                 order_by="start_date desc",
-            ) or frappe.db.get_value("Employee", self.employee, "default_shift")
+                limit=1,
+            )
+            shift_name = (sa_rows[0] if sa_rows else None) or frappe.db.get_value(
+                "Employee", self.employee, "default_shift"
+            )
 
         if not shift_name:
             return
@@ -107,6 +122,12 @@ class MultiLocationEmployeeCheckin(EmployeeCheckin):
         if get_datetime(f"{checkin_date} {shift.end_time}") <= get_datetime(f"{checkin_date} {shift.start_time}"):
             prev_start, prev_end = _window_for_date(add_to_date(checkin_date, days=-1))
             if prev_start <= checkin_dt <= prev_end:
+                return
+
+        # Pre-midnight early check-in for next day's shift (e.g. 23:30 for 00:00 shift)
+        if before_mins > 0:
+            next_start, next_end = _window_for_date(add_to_date(checkin_date, days=1))
+            if next_start <= checkin_dt <= next_end:
                 return
 
         frappe.throw(
@@ -222,7 +243,7 @@ class MultiLocationEmployeeCheckin(EmployeeCheckin):
         last_in = frappe.db.get_value(
             "Employee Checkin",
             {"employee": self.employee, "log_type": "IN", "time": ["<", self.time]},
-            ["name", "time", "shift"],
+            ["name", "time", "shift", "shift_start", "shift_actual_end"],
             order_by="time desc",
             as_dict=True,
         )
@@ -238,12 +259,15 @@ class MultiLocationEmployeeCheckin(EmployeeCheckin):
         if not shift:
             return
 
-        shift_date = getdate(last_in.time)
-        shift_start = get_datetime(f"{shift_date} {shift.start_time}")
-        shift_end = get_datetime(f"{shift_date} {shift.end_time}")
-        if shift_end <= shift_start:
-            shift_end = add_to_date(shift_end, days=1)
-        cutoff = add_to_date(shift_end, minutes=shift.allow_check_out_after_shift_end_time or 0)
+        from hrms_custom.tasks.auto_close_stale_checkins import compute_shift_checkout_cutoff
+
+        cutoff = compute_shift_checkout_cutoff(
+            last_in.time,
+            shift,
+            shift_start=last_in.get("shift_start"),
+            shift_actual_end=last_in.get("shift_actual_end"),
+        )
+        shift_date = getdate(last_in.shift_start or last_in.time)
 
         if get_datetime(self.time) > cutoff:
             frappe.throw(
@@ -255,7 +279,7 @@ class MultiLocationEmployeeCheckin(EmployeeCheckin):
             )
 
     def validate_distance_from_shift_location(self):
-        if self.custom_auto_closed:
+        if self.custom_auto_closed or frappe.flags.in_import or getattr(self.flags, "in_import", False):
             return
 
         if not frappe.db.get_single_value("HR Settings", "allow_geolocation_tracking"):
@@ -270,7 +294,7 @@ class MultiLocationEmployeeCheckin(EmployeeCheckin):
         allowed_locations = get_allowed_shift_locations(
             employee=self.employee,
             shift_type=self.shift,
-            checkin_time=self.time,
+            checkin_time=self.shift_start or self.time,
         )
 
         if not allowed_locations:
