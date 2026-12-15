@@ -1792,7 +1792,7 @@
 	function polishLeavesEmptyState() {
 		if (!isLeavesDashboardRoute()) return;
 		var ion = getVisibleIonContent("Leave Balance");
-		if (!ion || ion.querySelector("[data-aion-leave-empty]")) return;
+		if (!ion) return;
 
 		var heading = null;
 		var els = ion.querySelectorAll("div, h2, h3, span");
@@ -1804,30 +1804,42 @@
 		}
 		if (!heading || !heading.parentElement) return;
 
-		// Check whether the Leave Balance section already contains balance cards
-		var section = heading.parentElement;
+		var headerRow = heading.parentElement;
+		var isHeaderRow = (headerRow.textContent || "").indexOf("View Leave History") !== -1 && headerRow.parentElement;
+		var section = isHeaderRow ? headerRow.parentElement : headerRow;
+		var anchor = isHeaderRow ? headerRow : heading;
+
 		var hasCards = false;
-		var sib = heading.nextElementSibling;
+		var sib = anchor.nextElementSibling;
 		while (sib) {
-			if (sib.querySelector && sib.querySelector(".bg-white.rounded, .rounded-lg, .border")) {
-				hasCards = true;
-				break;
-			}
-			if ((sib.textContent || "").trim().length > 0 && sib.tagName !== "A" && !/^(Leave Balance|Request a Leave|My Leaves)/i.test((sib.textContent || "").trim())) {
-				if ((sib.className || "").indexOf("bg-white") !== -1) {
+			if (!sib.hasAttribute("data-aion-leave-empty")) {
+				if (sib.querySelector && sib.querySelector(".bg-white.rounded, .rounded-lg, .border, svg")) {
 					hasCards = true;
 					break;
+				}
+				var txt = (sib.textContent || "").trim();
+				if (txt.length > 0 && !/^(Request a Leave|Recent Leaves|My Leaves|Upcoming Holidays)/i.test(txt)) {
+					if (/balance/i.test(txt) || (sib.className || "").indexOf("bg-white") !== -1) {
+						hasCards = true;
+						break;
+					}
 				}
 			}
 			sib = sib.nextElementSibling;
 		}
-		if (!hasCards) {
-			var empty = document.createElement("div");
-			empty.setAttribute("data-aion-leave-empty", "1");
-			empty.style.cssText = "margin:8px 16px 4px 16px;padding:16px;border-radius:12px;background:#ffffff;border:1px solid #e2e8f0;text-align:center;font-size:12px;color:#64748b;";
-			empty.textContent = "No leave balances allocated yet";
-			section.insertBefore(empty, heading.nextSibling);
+
+		var existingEmpty = ion.querySelector("[data-aion-leave-empty]");
+		if (hasCards) {
+			if (existingEmpty) existingEmpty.remove();
+			return;
 		}
+		if (existingEmpty) return;
+
+		var empty = document.createElement("div");
+		empty.setAttribute("data-aion-leave-empty", "1");
+		empty.style.cssText = "margin:8px 0 4px 0;padding:16px;border-radius:12px;background:#ffffff;border:1px solid #e2e8f0;text-align:center;font-size:12px;color:#64748b;";
+		empty.textContent = "No leave balances allocated yet";
+		section.insertBefore(empty, anchor.nextSibling);
 	}
 
 	function polishForms() {
