@@ -533,6 +533,8 @@ class TestAttendanceRequestLimit(IntegrationTestCase):
             "doctype": "Attendance Request",
             "employee": self.test_emp,
             "reason": "On Duty",
+            "custom_from_time": "09:00:00",
+            "custom_to_time": "18:00:00",
             "from_date": CYCLE_DATE_1,
             "to_date": CYCLE_DATE_1,
             "company": TEST_COMPANY,
@@ -1123,6 +1125,8 @@ class TestAttendanceRequestLimit(IntegrationTestCase):
                 "from_date": CYCLE_DATE_1,
                 "to_date": CYCLE_DATE_1,
                 "reason": "Regularization",
+                "custom_from_time": "09:00:00",
+                "custom_to_time": "18:00:00",
                 "explanation": "Test link and modified update",
             })
             ar.flags.ignore_permissions = True

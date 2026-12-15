@@ -1,6 +1,8 @@
+from datetime import timedelta
 import frappe
 from frappe.utils import add_months, cint, get_datetime, getdate, nowdate
 
+from erpnext.setup.doctype.employee.employee import get_holiday_list_for_employee
 from hrms_custom.hrms_custom.utils.late_lop_processor import LOP_LEAVE_TYPE, _get_shift_config
 
 
@@ -60,18 +62,35 @@ def evaluate_cycle(employee, cycle_start, cycle_end, apply=False):
     if not rows:
         return []
 
-    approved_requests = frappe.get_all(
+    approved_regularizations = frappe.get_all(
         "Attendance Request",
         filters={
             "employee": employee,
             "docstatus": 1,
+            "reason": "Regularization",
+            "half_day": 0,
             "from_date": ["<=", end_date],
             "to_date": [">=", start_date],
         },
         fields=["from_date", "to_date"],
     )
 
+    on_duty_requests = frappe.get_all(
+        "Attendance Request",
+        filters={
+            "employee": employee,
+            "docstatus": 1,
+            "reason": "On Duty",
+            "from_date": ["<=", end_date],
+            "to_date": [">=", start_date],
+        },
+        fields=["from_date", "to_date", "custom_from_time", "custom_to_time"],
+    )
+
     shift_enabled_cache = {}
+    shift_hl_cache = {}
+    hl_dates_cache = {}
+    emp_hl = get_holiday_list_for_employee(employee, raise_exception=False)
     balances = {}
     results = []
 
@@ -83,11 +102,29 @@ def evaluate_cycle(employee, cycle_start, cycle_end, apply=False):
 
         resolved_shift = shift_cfg.resolved_shift_name
         if resolved_shift not in shift_enabled_cache:
-            shift_enabled_cache[resolved_shift] = cint(
-                frappe.db.get_value("Shift Type", resolved_shift, "enable_late_entry_marking")
-            )
+            st_meta = frappe.db.get_value(
+                "Shift Type",
+                resolved_shift,
+                ["enable_late_entry_marking", "holiday_list"],
+                as_dict=True,
+            ) or {}
+            shift_enabled_cache[resolved_shift] = cint(st_meta.get("enable_late_entry_marking"))
+            shift_hl_cache[resolved_shift] = st_meta.get("holiday_list")
         if not shift_enabled_cache[resolved_shift]:
             continue
+
+        effective_hl = shift_hl_cache.get(resolved_shift) or emp_hl
+        is_hol_day = False
+        if effective_hl:
+            if effective_hl not in hl_dates_cache:
+                hl_dates_cache[effective_hl] = set(
+                    frappe.get_all(
+                        "Holiday",
+                        filters={"parent": effective_hl},
+                        pluck="holiday_date",
+                    )
+                )
+            is_hol_day = att_date in hl_dates_cache[effective_hl]
 
         old_status = att.status
         old_leave_type = att.leave_type or None
@@ -95,25 +132,34 @@ def evaluate_cycle(employee, cycle_start, cycle_end, apply=False):
         old_lop = cint(att.custom_late_lop_applied)
         old_grace = cint(att.custom_late_grace_used)
 
-        is_covered_by_request = any(
+        is_covered_by_full_day_reg = any(
             getdate(req.from_date) <= att_date <= getdate(req.to_date)
-            for req in approved_requests
+            for req in approved_regularizations
         )
-        is_excused = bool(
-            is_covered_by_request
-            or cint(att.custom_permission_regularized)
-        )
+        is_excused = bool(is_covered_by_full_day_reg or cint(att.custom_permission_regularized))
 
-        minutes_late = _compute_minutes_late(att, shift_cfg)
+        minutes_late = _compute_minutes_late(att, shift_cfg, on_duty_requests)
 
-        if att.leave_application:
+        if is_hol_day:
+            if old_lop == 1:
+                new_status = "Present"
+                new_leave_type = None
+                new_half_day_status = None
+            else:
+                new_status = old_status
+                new_leave_type = old_leave_type
+                new_half_day_status = old_half_day_status
+            new_lop = 0
+            new_grace = 0
+            reason = "Skipped: holiday or weekly off"
+        elif att.leave_application:
             new_status = old_status
             new_leave_type = old_leave_type
             new_half_day_status = old_half_day_status
             new_lop = old_lop
             new_grace = old_grace
             reason = "Skipped: attendance has leave application"
-        elif cint(att.custom_absent_due_to_missing_checkout):
+        elif cint(att.custom_absent_due_to_missing_checkout) and old_status == "Half Day":
             new_status = old_status
             new_leave_type = old_leave_type
             new_half_day_status = old_half_day_status
@@ -232,12 +278,27 @@ def evaluate_cycle(employee, cycle_start, cycle_end, apply=False):
     return results
 
 
-def _compute_minutes_late(att, shift_cfg):
-    if not att.in_time or not shift_cfg.start_time:
+def _compute_minutes_late(att, shift_cfg, on_duty_requests=None):
+    if not att.in_time or shift_cfg.start_time is None:
         return None
     att_date = getdate(att.attendance_date)
     shift_start_dt = get_datetime(f"{att_date} {shift_cfg.start_time}")
     in_time_dt = get_datetime(att.in_time)
+
+    if on_duty_requests:
+        for req in on_duty_requests:
+            if (
+                req.get("custom_from_time")
+                and req.get("custom_to_time")
+                and getdate(req.from_date) <= att_date <= getdate(req.to_date)
+            ):
+                od_from = get_datetime(f"{att_date} {req.custom_from_time}")
+                od_to = get_datetime(f"{att_date} {req.custom_to_time}")
+                if od_to <= od_from:
+                    od_to = od_to + timedelta(days=1)
+                if od_to >= in_time_dt - timedelta(minutes=15) and od_from < in_time_dt:
+                    in_time_dt = od_from
+
     return (in_time_dt - shift_start_dt).total_seconds() / 60.0
 
 

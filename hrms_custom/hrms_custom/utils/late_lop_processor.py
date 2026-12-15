@@ -108,12 +108,12 @@ def _process_employee(emp, period_start, period_end):
         if minutes_late is None:
             continue
 
-        if minutes_late <= shift_cfg.grace_period:
+        if minutes_late < shift_cfg.grace_period:
             # Defensive guard — should not normally occur since native HRMS
             # only sets late_entry=1 when minutes_late > grace_period.
             continue
 
-        if minutes_late > shift_cfg.grace_time_limit:
+        if minutes_late >= shift_cfg.grace_time_limit:
             _mark_half_day_lop(att.name, att.attendance_date, emp.employee_name)
             created += 1
             continue
@@ -146,12 +146,23 @@ def _get_shift_config(shift, employee, attendance_date):
     """Resolve shift start_time, grace_period, grace_days, grace_time_limit for a given attendance."""
     shift_name = shift
     if not shift_name:
-        shift_name = frappe.db.get_value(
+        sa_rows = frappe.get_all(
             "Shift Assignment",
-            {"employee": employee, "docstatus": 1, "start_date": ["<=", attendance_date]},
-            "shift_type",
+            filters={
+                "employee": employee,
+                "docstatus": 1,
+                "status": "Active",
+                "start_date": ["<=", attendance_date],
+            },
+            or_filters=[
+                ["end_date", ">=", attendance_date],
+                ["end_date", "is", "not set"],
+            ],
+            pluck="shift_type",
             order_by="start_date desc",
+            limit=1,
         )
+        shift_name = sa_rows[0] if sa_rows else None
     if not shift_name:
         shift_name = frappe.db.get_value("Employee", employee, "default_shift")
     if not shift_name:
@@ -199,7 +210,7 @@ def _get_grace_days(employee, attendance_date):
 
 
 def _get_minutes_late(att, shift_cfg):
-    if not att.in_time or not shift_cfg.start_time:
+    if not att.in_time or shift_cfg.start_time is None:
         return None
 
     att_date = getdate(att.attendance_date)

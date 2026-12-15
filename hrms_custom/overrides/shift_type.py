@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 import frappe
 from frappe import _
 from frappe.utils import cint, get_datetime, getdate
@@ -63,22 +65,26 @@ class CustomShiftType(ShiftType):
         start_date = max(getdate(self.process_attendance_after), date_of_joining)
         end_date = None
 
-        shift_details = get_shift_details(self.name, get_datetime(self.last_sync_of_checkin))
-        last_shift_time = (
-            shift_details.actual_end if shift_details else get_datetime(self.last_sync_of_checkin)
-        )
+        last_sync_dt = get_datetime(self.last_sync_of_checkin)
+        shift_details = get_shift_details(self.name, last_sync_dt)
+        if shift_details:
+            if shift_details.actual_end <= last_sync_dt:
+                last_shift_time = shift_details.actual_end
+            else:
+                last_shift_time = shift_details.actual_start - timedelta(seconds=1)
+        else:
+            last_shift_time = last_sync_dt
 
-        # last_shift_time is already the actual_end of the occurrence that
-        # last_sync_of_checkin just confirmed as closed - look it up directly.
+        # last_shift_time must point to an occurrence whose actual_end <= last_sync_of_checkin.
         prev_shift = get_employee_shift(employee, last_shift_time, True, "reverse")
-        if prev_shift and prev_shift.shift_type.name == self.name:
+        if prev_shift and prev_shift.shift_type.name == self.name and prev_shift.actual_end <= last_sync_dt:
             end_date = (
                 min(prev_shift.start_datetime.date(), relieving_date)
                 if relieving_date
                 else prev_shift.start_datetime.date()
             )
         else:
-            # no shift found
+            # no closed shift found
             return None, None
         return start_date, end_date
 
@@ -91,9 +97,12 @@ class CustomShiftType(ShiftType):
             get_current_cycle_dates,
         )
 
-        cycle_start, cycle_end = get_current_cycle_dates()
-        employees = sorted({log.get("employee") for log in logs if log.get("employee")})
-        for idx, emp in enumerate(employees):
+        emp_cycles = sorted({
+            (log.get("employee"), *get_current_cycle_dates(getdate(log.get("shift_start") or log.get("time"))))
+            for log in logs
+            if log.get("employee")
+        })
+        for idx, (emp, cycle_start, cycle_end) in enumerate(emp_cycles):
             sp = f"late_lop_emp_{idx}"
             frappe.db.savepoint(sp)
             try:

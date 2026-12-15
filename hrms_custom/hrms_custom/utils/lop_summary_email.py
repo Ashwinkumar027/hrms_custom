@@ -33,9 +33,10 @@ unrelated missing-attendance dedupe check on the same Employee record).
 from datetime import date
 
 import frappe
-from frappe.utils import getdate, formatdate, nowdate
+from frappe.utils import cint, format_time, formatdate, getdate, nowdate
 
-from hrms_custom.hrms_custom.utils.late_lop_processor import _get_grace_days
+from hrms_custom.hrms_custom.utils.late_lop_engine import _compute_minutes_late
+from hrms_custom.hrms_custom.utils.late_lop_processor import _get_grace_days, _get_shift_config
 from hrms_custom.hrms_custom.utils.missing_attendance_email import _has_active_shift_assignment
 from hrms_custom.utils.email_utils import get_hr_sender
 
@@ -113,6 +114,8 @@ def send_lop_summary_emails():
 # ─────────────────────────────────────────────────────────────
 
 def _process_employee(emp, period_start, period_end, lwp_types):
+    period_start = getdate(period_start)
+    period_end = getdate(period_end)
     if emp.date_of_joining and getdate(emp.date_of_joining) > period_end:
         return False
     if emp.relieving_date and getdate(emp.relieving_date) < period_start:
@@ -131,8 +134,21 @@ def _process_employee(emp, period_start, period_end, lwp_types):
         return False
 
     lop_records = _get_lop_records(emp.name, period_start, period_end, lwp_types)
-    lop_days = len(lop_records)
+    _annotate_lop_records(lop_records, emp.name)
+    lop_days = _calculate_lop_days(lop_records)
+    split_summary = _build_lop_split_summary(lop_records)
 
+    grace_dates = frappe.get_all(
+        "Attendance",
+        filters={
+            "employee": emp.name,
+            "docstatus": 1,
+            "custom_late_grace_used": 1,
+            "attendance_date": ["between", [period_start, period_end]],
+        },
+        pluck="attendance_date",
+        order_by="attendance_date asc",
+    )
     late_records = frappe.get_all(
         "Attendance",
         filters={
@@ -146,7 +162,7 @@ def _process_employee(emp, period_start, period_end, lwp_types):
     )
     total_lates = len(late_records)
     grace_days = _get_grace_days(emp.name, period_end)
-    lop_causing_lates = max(0, total_lates - grace_days)
+    lop_causing_lates = sum(1 for r in lop_records if cint(r.get("custom_late_lop_applied")))
 
     cc_email = _get_manager_email(emp.reports_to)
 
@@ -155,6 +171,8 @@ def _process_employee(emp, period_start, period_end, lwp_types):
         emp, period_start, period_end,
         lop_days, lop_records,
         total_lates, grace_days, lop_causing_lates,
+        split_summary=split_summary,
+        grace_dates=grace_dates,
     )
 
     send_kwargs = dict(
@@ -190,15 +208,15 @@ def _get_lwp_leave_types():
 
 def _get_lop_records(employee, period_start, period_end, lwp_types):
     """
-    LOP = any Absent record, OR any Half Day record whose leave_type is
-    flagged is_lwp=1. Matches late_lop_processor's actual write behavior:
-    full-day LOP is written as status='Absent' with leave_type left blank,
-    half-day LOP is written as status='Half Day' with leave_type set.
+    LOP = any Absent record (1.0), OR any Half Day record whose leave_type is
+    flagged is_lwp=1 (0.5).
     """
     safe_lwp_types = lwp_types or [""]
 
     return frappe.db.sql("""
-        select attendance_date, status, leave_type
+        select attendance_date, status, leave_type, half_day_status,
+               in_time, out_time, leave_application, shift,
+               custom_late_lop_applied, custom_absent_due_to_missing_checkout
         from `tabAttendance`
         where employee = %(employee)s
           and docstatus = 1
@@ -216,6 +234,46 @@ def _get_lop_records(employee, period_start, period_end, lwp_types):
     }, as_dict=True)
 
 
+def _calculate_lop_days(lop_records):
+    return sum(1.0 if r.status == "Absent" else 0.5 for r in lop_records)
+
+
+def _annotate_lop_records(lop_records, employee):
+    for rec in lop_records:
+        rec["lop_weight"] = 1.0 if rec.status == "Absent" else 0.5
+        if rec.status == "Absent":
+            rec["lop_reason"] = "Absent"
+        elif cint(rec.get("custom_absent_due_to_missing_checkout")):
+            rec["lop_reason"] = "Missing Check-out"
+        elif rec.get("leave_application"):
+            rec["lop_reason"] = "Approved LWP"
+        elif cint(rec.get("custom_late_lop_applied")):
+            shift_cfg = _get_shift_config(rec.get("shift"), employee, getdate(rec.attendance_date))
+            mins = _compute_minutes_late(rec, shift_cfg) if shift_cfg else None
+            if shift_cfg and mins is not None and mins >= cint(shift_cfg.grace_time_limit):
+                rec["lop_reason"] = "Late LOP (Beyond Limit)"
+            else:
+                rec["lop_reason"] = "Late LOP (Grace Exhausted)"
+        else:
+            rec["lop_reason"] = "Working-hours Half Day"
+
+
+def _build_lop_split_summary(lop_records):
+    categories = [
+        "Absent",
+        "Late LOP (Beyond Limit)",
+        "Late LOP (Grace Exhausted)",
+        "Missing Check-out",
+        "Working-hours Half Day",
+        "Approved LWP",
+    ]
+    totals = {cat: 0.0 for cat in categories}
+    for rec in lop_records:
+        reason = rec.get("lop_reason") or ("Absent" if rec.status == "Absent" else "Working-hours Half Day")
+        totals[reason] = totals.get(reason, 0.0) + float(rec.get("lop_weight", 0.5))
+    return totals
+
+
 # ─────────────────────────────────────────────────────────────
 # EMAIL CONTENT BUILDERS
 # ─────────────────────────────────────────────────────────────
@@ -230,24 +288,42 @@ def _build_subject(emp, period_start, period_end, lop_days):
 
 
 def _build_body(emp, period_start, period_end, lop_days, lop_records,
-                total_lates, grace_days, lop_causing_lates):
+                total_lates, grace_days, lop_causing_lates,
+                split_summary=None, grace_dates=None):
+
+    grace_dates = grace_dates or []
+    split_summary = split_summary or {}
 
     if lop_records:
         lop_rows = ""
         for i, rec in enumerate(lop_records, 1):
+            in_str = format_time(rec.in_time) if rec.get("in_time") else "—"
+            out_str = format_time(rec.out_time) if rec.get("out_time") else "—"
+            weight = rec.get("lop_weight", 1.0 if rec.status == "Absent" else 0.5)
+            reason = rec.get("lop_reason", rec.status)
             lop_rows += (
                 f"<tr>"
                 f"<td style='{_td}'>{i}</td>"
                 f"<td style='{_td}'>{formatdate(rec.attendance_date)}</td>"
                 f"<td style='{_td}'>{rec.status}</td>"
+                f"<td style='{_td}'>{in_str}</td>"
+                f"<td style='{_td}'>{out_str}</td>"
+                f"<td style='{_td}'>{weight}</td>"
+                f"<td style='{_td}'>{reason}</td>"
                 f"</tr>"
             )
     else:
         lop_rows = (
-            f"<tr><td colspan='3' style='{_td} text-align:center; color:#2e7d32;'>"
+            f"<tr><td colspan='7' style='{_td} text-align:center; color:#2e7d32;'>"
             f"No LOP days — you're all clear this period!</td></tr>"
         )
 
+    split_rows = "".join(
+        f"<tr><td style='{_td}'>{cat}</td><td style='{_td}'>{val}</td></tr>"
+        for cat, val in split_summary.items()
+    )
+
+    grace_date_str = ", ".join(getdate(d).strftime("%d-%m-%Y") for d in grace_dates) or "None"
     late_summary_color = "#c62828" if lop_causing_lates > 0 else "#1b5e20"
     late_rows = f"""
         <tr>
@@ -255,8 +331,8 @@ def _build_body(emp, period_start, period_end, lop_days, lop_records,
             <td style='{_td}'>{total_lates}</td>
         </tr>
         <tr>
-            <td style='{_td}'>Grace days allowed (no penalty)</td>
-            <td style='{_td}'>{grace_days}</td>
+            <td style='{_td}'>Grace days used</td>
+            <td style='{_td}'>{len(grace_dates)} / {grace_days} ({grace_date_str})</td>
         </tr>
         <tr>
             <td style='{_td}'><strong>Late entries that caused LOP</strong></td>
@@ -290,15 +366,35 @@ Please find your <strong>Loss of Pay (LOP) summary</strong> for the payroll peri
 </div>
 
 <p style="font-family:Arial,sans-serif; font-size:13px; font-weight:bold; margin-bottom:4px;">
-    LOP Date Breakdown
+    LOP Breakdown by Category
 </p>
 <table style="border-collapse:collapse; min-width:420px;
+              font-family:Arial,sans-serif; font-size:13px; margin-bottom:20px;">
+    <thead>
+        <tr style="background:#f5f5f5;">
+            <th style="{_th}">Category</th>
+            <th style="{_th}">LOP Days</th>
+        </tr>
+    </thead>
+    <tbody>
+        {split_rows}
+    </tbody>
+</table>
+
+<p style="font-family:Arial,sans-serif; font-size:13px; font-weight:bold; margin-bottom:4px;">
+    LOP Date Breakdown
+</p>
+<table style="border-collapse:collapse; min-width:560px;
               font-family:Arial,sans-serif; font-size:13px; margin-bottom:20px;">
     <thead>
         <tr style="background:#f5f5f5;">
             <th style="{_th}">#</th>
             <th style="{_th}">Date</th>
             <th style="{_th}">Attendance Status</th>
+            <th style="{_th}">In Time</th>
+            <th style="{_th}">Out Time</th>
+            <th style="{_th}">LOP Days</th>
+            <th style="{_th}">Reason</th>
         </tr>
     </thead>
     <tbody>
@@ -306,8 +402,8 @@ Please find your <strong>Loss of Pay (LOP) summary</strong> for the payroll peri
     </tbody>
     <tfoot>
         <tr style="background:#fafafa;">
-            <td colspan="2" style="{_td} font-weight:bold;">Total LOP Days</td>
-            <td style="{_td} font-weight:bold;">{lop_days}</td>
+            <td colspan="5" style="{_td} font-weight:bold;">Total LOP Days</td>
+            <td colspan="2" style="{_td} font-weight:bold;">{lop_days}</td>
         </tr>
     </tfoot>
 </table>
@@ -384,11 +480,7 @@ def _get_manager_email(reports_to):
 
 def _already_queued(employee_name):
     """
-    Subject-scoped dedupe — deliberately NOT a bare reference_doctype/
-    reference_name check like missing_attendance_email's _already_queued,
-    because both features queue against the same Employee record on the
-    same day (the 25th), and a bare check would falsely skip this email
-    after the unrelated missing-attendance email already queued today.
+    Subject-scoped dedupe via Email Queue.message (Email Queue has no subject column).
     """
     return bool(
         frappe.db.exists(
@@ -396,7 +488,7 @@ def _already_queued(employee_name):
             {
                 "reference_doctype": "Employee",
                 "reference_name": employee_name,
-                "subject": ["like", f"%{SUBJECT_MARKER}%"],
+                "message": ["like", f"%{SUBJECT_MARKER}%"],
                 "creation": ["between", [
                     frappe.utils.today() + " 00:00:00",
                     frappe.utils.today() + " 23:59:59",

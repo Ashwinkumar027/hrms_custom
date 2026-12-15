@@ -158,55 +158,69 @@ frappe.query_reports["Consolidated Attendance Sheet"] = {
             value = "<strong>" + value + "</strong>";
         }
 
-        if (!summarized_view && value) {
+        if (!summarized_view && value && is_date_col(column.fieldname)) {
             // Strip any existing HTML tags to inspect the raw code
-            const cleanVal = String(value).replace(/<[^>]*>/g, "").trim();
-            if (!cleanVal) return value;
+            const rawVal = String(value).replace(/<[^>]*>/g, "").trim();
+            if (!rawVal) return value;
+            const cleanVal = frappe.utils.escape_html(rawVal);
+
+            let lwpCodes = ["LOP", "LWP"];
+            try {
+                const lwpAttr = $("#cas-lwp-codes").attr("data-lwp-codes");
+                if (lwpAttr) lwpCodes = JSON.parse(lwpAttr);
+            } catch (e) {}
 
             // 1. Pending Approvals (Pure Red dashed micro-pill)
-            if (cleanVal.endsWith("-PND")) {
+            if (rawVal.endsWith("-PND")) {
                 value = "<span style='color: #e74c3c; background: #fff5f5; border: 1px dashed #e74c3c; padding: 2px 5px; border-radius: 4px; font-weight: 700; font-size: 10.5px; display: inline-block; white-space: nowrap; letter-spacing: 0.2px;'>" + cleanVal + "</span>";
             }
             // 2. Absent (Bold Pure Red)
-            else if (cleanVal === "A") {
+            else if (rawVal === "A") {
                 value = "<span style='color: #dc2626; font-weight: 800; font-size: 12px;'>" + cleanVal + "</span>";
             }
-            // 3. Missing Checkout & Loss of Pay (Pure Red solid micro-pill)
-            else if (cleanVal === "M(CO)" || cleanVal === "LOP") {
+            // 3. Missing Checkout & Full-Day LOP / LWP (Pure Red solid micro-pill)
+            else if (rawVal === "M(CO)" || lwpCodes.includes(rawVal)) {
                 value = "<span style='color: #ffffff; background: #e74c3c; border: 1px solid #c0392b; padding: 2px 5px; border-radius: 4px; font-weight: 700; font-size: 10.5px; display: inline-block; white-space: nowrap; box-shadow: 0 1px 2px rgba(231,76,60,0.2);'>" + cleanVal + "</span>";
             }
-            // 4. Regularization, On Duty, Week Off Credit (Teal micro-pill)
-            else if (cleanVal === "REG" || cleanVal === "OD" || cleanVal === "WOC") {
+            // 4. Half-Day Deductions (HD/LOP, HD/REG, HD/OD, HD/<L>+A)
+            else if (rawVal === "HD/LOP" || rawVal === "HD/REG" || rawVal === "HD/OD" || rawVal.endsWith("+A")) {
+                value = "<span style='color: #b91c1c; background: #fef2f2; border: 1px solid #fca5a5; padding: 2px 5px; border-radius: 4px; font-weight: 700; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
+            }
+            // 5. Regularization, On Duty, Week Off Credit (with optional (G) grace suffix)
+            else if (rawVal === "REG" || rawVal === "REG(G)" || rawVal === "OD" || rawVal === "OD(G)" || rawVal === "WOC" || rawVal === "WOC(G)") {
                 value = "<span style='color: #0f766e; background: #f0fdfa; border: 1px solid #99f6e4; padding: 2px 5px; border-radius: 4px; font-weight: 600; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
             }
-            // 5. Permissions (Purple micro-pill)
-            else if (cleanVal === "PER/LI" || cleanVal === "PER/EO") {
+            // 6. Permissions (Purple micro-pill)
+            else if (rawVal === "PER/LI" || rawVal === "PER/LI(G)" || rawVal === "PER/EO" || rawVal === "PER/EO(G)") {
                 value = "<span style='color: #6d28d9; background: #f5f3ff; border: 1px solid #ddd6fe; padding: 2px 5px; border-radius: 4px; font-weight: 600; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
             }
-            // 6. Present & Work From Home (Crisp Forest Green)
-            else if (cleanVal === "P" || cleanVal === "WFH") {
+            // 7. Present & Work From Home & Grace P(G)
+            else if (rawVal === "P(G)") {
+                value = "<span style='color: #0891b2; background: #ecfeff; border: 1px solid #a5f3fc; padding: 2px 5px; border-radius: 4px; font-weight: 700; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
+            }
+            else if (rawVal === "P" || rawVal === "WFH" || rawVal === "WFH(G)") {
                 value = "<span style='color: #15803d; font-weight: 700; font-size: 12px;'>" + cleanVal + "</span>";
             }
-            // 7. Half Days (Subtle amber/purple micro-pills)
-            else if (cleanVal === "HD/A") {
+            // 8. Half Days (Subtle amber/purple micro-pills)
+            else if (rawVal === "HD/A") {
                 value = "<span style='color: #c2410c; background: #fff7ed; border: 1px solid #ffedd5; padding: 2px 5px; border-radius: 4px; font-weight: 600; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
-            } else if (cleanVal === "HD/P" || cleanVal.startsWith("HD/")) {
+            } else if (rawVal.startsWith("HD/")) {
                 value = "<span style='color: #7c3aed; background: #faf5ff; border: 1px solid #f3e8ff; padding: 2px 5px; border-radius: 4px; font-weight: 600; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
             }
-            // 8. Approved Leaves (Soft Sky Blue micro-pill)
-            else if (["CL", "CO", "SL", "RH", "EL", "PCL", "PL", "ML", "LWP", "L"].includes(cleanVal)) {
-                value = "<span style='color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; padding: 2px 5px; border-radius: 4px; font-weight: 600; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
-            }
-            // 9. Weekly Off & Holiday (Muted Slate)
-            else if (cleanVal === "WO" || cleanVal === "H") {
+            // 9. Weekly Off & Holiday & Unmarked
+            else if (rawVal === "WO" || rawVal === "H") {
                 value = "<span style='color: #94a3b8; font-weight: 600; font-size: 11px;'>" + cleanVal + "</span>";
             }
+            else if (rawVal === "UM") {
+                value = "<span style='color: #475569; background: #f1f5f9; border: 1px solid #cbd5e1; padding: 2px 5px; border-radius: 4px; font-weight: 600; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
+            }
+            // 10. Approved Paid Leaves (Dynamic fallback for any paid leave code)
             else {
-                value = "<span style='color: #64748b;'>" + value + "</span>";
+                value = "<span style='color: #1d4ed8; background: #eff6ff; border: 1px solid #bfdbfe; padding: 2px 5px; border-radius: 4px; font-weight: 600; font-size: 10.5px; display: inline-block; white-space: nowrap;'>" + cleanVal + "</span>";
             }
 
             // Wrap in clickable element if row has employee and column is a date column
-            if (data && data.employee && is_date_col(column.fieldname)) {
+            if (data && data.employee) {
                 let parts = column.fieldname.split("-");
                 let date_ymd = parts[2] + "-" + parts[1] + "-" + parts[0];
                 let escaped_emp = frappe.utils.escape_html(data.employee);
@@ -304,8 +318,12 @@ function show_checkin_dialog(employee, emp_name, date_ymd, display_date) {
             if (r.exc) return;
             const res = r.message || {};
             const logs = res.logs || [];
+            const leaves = res.leaves || [];
+            const requests = res.requests || [];
             const att_status = res.attendance_status || "No Attendance record";
-            const att_req = res.attendance_request;
+            const impact = res.payroll_impact || {};
+            const shift_info = res.shift_info || null;
+            const grace_info = res.grace_info || {};
 
             let in_display = "-";
             let out_display = "-";
@@ -331,23 +349,86 @@ function show_checkin_dialog(employee, emp_name, date_ymd, display_date) {
                 out_display = '<span style="color: #dc2626; font-weight: 600;">Missing check-out</span>';
             }
 
+            const toneMap = {
+                green: "background: #f0fdf4; color: #15803d; border: 1px solid #bbf7d0;",
+                red: "background: #fef2f2; color: #b91c1c; border: 1px solid #fca5a5;",
+                amber: "background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa;",
+                blue: "background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;",
+                slate: "background: #f1f5f9; color: #475569; border: 1px solid #cbd5e1;",
+            };
+            const impactStyle = toneMap[impact.tone] || toneMap.slate;
+            let impact_badge = impact.label
+                ? '<span style="' + impactStyle + ' padding: 2px 8px; border-radius: 999px; font-weight: 700; font-size: 11px;">' + frappe.utils.escape_html(impact.label) + "</span>"
+                : "";
+
             let duration_html = "";
-            if (res.total_duration) {
-                duration_html = '<div style="font-size: 12px; color: #475569; margin-top: 4px;">' +
-                    '<span>Total Duration:</span> <strong style="color: #0f766e;">' + frappe.utils.escape_html(res.total_duration) + '</strong>' +
-                    '</div>';
+            if (res.effective_duration || res.total_duration) {
+                const durLabel = res.effective_duration && res.total_duration && res.effective_duration !== res.total_duration
+                    ? frappe.utils.escape_html(res.total_duration) + " (Real) &rarr; " + frappe.utils.escape_html(res.effective_duration) + " (Effective)"
+                    : frappe.utils.escape_html(res.effective_duration || res.total_duration);
+                duration_html = '<div style="font-size: 12px; color: #475569;"><span>Working Hours:</span> <strong style="color: #0f766e;">' + durLabel + "</strong></div>";
+            }
+
+            let why_html = "";
+            if (res.explanation_summary) {
+                why_html = '<div style="background: #ffffff; border: 1px solid #e2e8f0; border-left: 4px solid #3b82f6; border-radius: 6px; padding: 10px 12px; margin-bottom: 12px; font-size: 12.5px; color: #1e293b; line-height: 1.5;">' +
+                    '<strong style="color: #0f172a;">Why this status:</strong> ' + frappe.utils.escape_html(res.explanation_summary) +
+                    "</div>";
+            }
+
+            let meta_line = "";
+            if (shift_info) {
+                meta_line = '<div style="font-size: 11.5px; color: #64748b; margin-top: 6px;">' +
+                    "Shift: <strong>" + frappe.utils.escape_html(shift_info.name) + "</strong> (" +
+                    frappe.utils.escape_html(shift_info.start_time) + " – " + frappe.utils.escape_html(shift_info.end_time) + ")" +
+                    (shift_info.full_day_threshold ? " · Full Day &ge; " + shift_info.full_day_threshold + "h" : "") +
+                    (shift_info.half_day_threshold ? " · Half Day &ge; " + shift_info.half_day_threshold + "h" : "") +
+                    " · Cycle Grace: <strong>" + (grace_info.used_count || 0) + " / " + (grace_info.max_grace_days || 5) + "</strong>" +
+                    "</div>";
+            }
+
+            let leaves_html = "";
+            if (leaves.length) {
+                leaves_html = '<div style="margin-bottom: 12px;">' +
+                    '<div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 6px;">Leaves (Approved / Pending)</div>' +
+                    leaves.map(function (lv) {
+                        const docUrl = frappe.utils.get_form_link("Leave Application", lv.name, false);
+                        const stColor = lv.status === "Approved" ? "#15803d" : "#b45309";
+                        return '<div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 12px; margin-bottom: 6px; font-size: 12px;">' +
+                            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                            '<div><a href="' + docUrl + '" target="_blank" style="color: #0284c7; font-weight: 700;">' + frappe.utils.escape_html(lv.name) + '</a> · <strong>' + frappe.utils.escape_html(lv.leave_type) + '</strong> (' + frappe.utils.escape_html(lv.coverage_label) + ', ' + (lv.is_lwp ? "LWP" : "Paid") + ')</div>' +
+                            '<span style="color:' + stColor + ';font-weight:700;">' + frappe.utils.escape_html(lv.status) + "</span>" +
+                            "</div>" +
+                            '<div style="color:#64748b;font-size:11.5px;margin-top:3px;">Dates: ' + frappe.utils.escape_html(lv.from_date) + " to " + frappe.utils.escape_html(lv.to_date) + (lv.reason ? " · " + frappe.utils.escape_html(lv.reason) : "") + "</div>" +
+                            "</div>";
+                    }).join("") +
+                    "</div>";
+            }
+
+            let requests_html = "";
+            if (requests.length) {
+                requests_html = '<div style="margin-bottom: 12px;">' +
+                    '<div style="font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.4px; margin-bottom: 6px;">Attendance Requests &amp; Permissions (Approved / Pending)</div>' +
+                    requests.map(function (req) {
+                        const docUrl = frappe.utils.get_form_link(req.doctype || "Attendance Request", req.name, false);
+                        const stColor = req.status === "Approved" ? "#15803d" : "#b45309";
+                        const timing = req.from_time && req.to_time
+                            ? frappe.utils.escape_html(req.from_time) + " – " + frappe.utils.escape_html(req.to_time) + (req.duration_label ? " (" + frappe.utils.escape_html(req.duration_label) + ")" : "")
+                            : "Full-day / No timing";
+                        return '<div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 8px 12px; margin-bottom: 6px; font-size: 12px;">' +
+                            '<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">' +
+                            '<div><a href="' + docUrl + '" target="_blank" style="color: #0284c7; font-weight: 700;">' + frappe.utils.escape_html(req.name) + '</a> · <strong>' + frappe.utils.escape_html(req.reason) + '</strong> · <span style="color:#0f766e;font-weight:600;">' + frappe.utils.escape_html(req.coverage_label) + "</span></div>" +
+                            '<span style="color:' + stColor + ';font-weight:700;">' + frappe.utils.escape_html(req.status) + "</span>" +
+                            "</div>" +
+                            '<div style="color:#475569;font-size:11.5px;margin-top:3px;">Timing: <strong>' + timing + "</strong>" + (req.explanation ? " · Reason: " + frappe.utils.escape_html(req.explanation) : "") + "</div>" +
+                            "</div>";
+                    }).join("") +
+                    "</div>";
             }
 
             let status_note_html = "";
             if (!has_logs) {
-                let req_link = "";
-                if (att_req) {
-                    req_link = '<div style="margin-top: 6px; font-size: 11.5px;">Linked Attendance Request: <a href="/app/attendance-request/' + encodeURIComponent(att_req) + '" target="_blank" style="color: #0284c7; font-weight: 600;">' + frappe.utils.escape_html(att_req) + '</a></div>';
-                }
-                status_note_html = '<div style="padding: 10px 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; color: #64748b; font-size: 12px; margin-top: 10px;">' +
-                    'No check-in/check-out logs for this date.' +
-                    req_link +
-                    '</div>';
+                status_note_html = '<div style="padding: 10px 12px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; color: #64748b; font-size: 12px; margin-top: 8px;">No check-in/check-out punch logs for this date.</div>';
             }
 
             let rows_html = "";
@@ -361,11 +442,20 @@ function show_checkin_dialog(employee, emp_name, date_ymd, display_date) {
                         ? '<span style="color: #ea580c; font-weight: 500; font-size: 11px;">' + frappe.utils.escape_html(l.note) + '</span>'
                         : '<span style="color: #94a3b8;">-</span>';
 
+                    let source_parts = [];
+                    if (l.location) source_parts.push("<strong>" + frappe.utils.escape_html(l.location) + "</strong>");
+                    if (l.lat_long) {
+                        const coords = l.lat_long.replace(/\s+/g, "");
+                        source_parts.push('<a href="https://www.google.com/maps?q=' + encodeURIComponent(coords) + '" target="_blank" rel="noopener noreferrer" style="color:#0284c7;">📍 ' + frappe.utils.escape_html(l.lat_long) + "</a>");
+                    }
+                    if (l.device_id) source_parts.push("Device: " + frappe.utils.escape_html(l.device_id));
+                    const source_html = source_parts.length ? source_parts.join(" · ") : '<span style="color:#94a3b8;">-</span>';
+
                     return '<tr style="border-bottom: 1px solid #f1f5f9;">' +
                         '<td style="padding: 8px 10px; font-size: 12px; font-weight: 600; color: #1e293b;">' + frappe.utils.escape_html(l.time) + '</td>' +
                         '<td style="padding: 8px 10px; text-align: center;">' + badge + '</td>' +
                         '<td style="padding: 8px 10px; font-size: 11.5px; color: #475569;">' + frappe.utils.escape_html(l.shift || "-") + '</td>' +
-                        '<td style="padding: 8px 10px; font-size: 11.5px; color: #475569;">' + frappe.utils.escape_html(l.device_id || "-") + '</td>' +
+                        '<td style="padding: 8px 10px; font-size: 11.5px; color: #475569;">' + source_html + '</td>' +
                         '<td style="padding: 8px 10px; font-size: 11.5px;">' + note_content + '</td>' +
                         '</tr>';
                 }).join("");
@@ -373,14 +463,14 @@ function show_checkin_dialog(employee, emp_name, date_ymd, display_date) {
 
             let logs_table_html = "";
             if (has_logs) {
-                logs_table_html = '<div style="margin-top: 14px; border: 1px solid #e2e8f0; border-radius: 6px; overflow: hidden;">' +
+                logs_table_html = '<div style="margin-top: 8px; border: 1px solid #e2e8f0; border-radius: 6px; overflow: hidden;">' +
                     '<table style="width: 100%; border-collapse: collapse; text-align: left; font-family: -apple-system, BlinkMacSystemFont, \x27Segoe UI\x27, Roboto, sans-serif;">' +
                     '<thead>' +
                     '<tr style="background: #f8fafc; border-bottom: 1px solid #e2e8f0; color: #64748b; font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;">' +
                     '<th style="padding: 8px 10px; font-weight: 600;">Time</th>' +
                     '<th style="padding: 8px 10px; font-weight: 600; text-align: center;">Log Type</th>' +
                     '<th style="padding: 8px 10px; font-weight: 600;">Shift</th>' +
-                    '<th style="padding: 8px 10px; font-weight: 600;">Device ID</th>' +
+                    '<th style="padding: 8px 10px; font-weight: 600;">Location / Source</th>' +
                     '<th style="padding: 8px 10px; font-weight: 600;">Note</th>' +
                     '</tr>' +
                     '</thead>' +
@@ -394,8 +484,9 @@ function show_checkin_dialog(employee, emp_name, date_ymd, display_date) {
             let dialog_body = '<div style="font-family: -apple-system, BlinkMacSystemFont, \x27Segoe UI\x27, Roboto, sans-serif;">' +
                 '<div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 16px; margin-bottom: 12px;">' +
                 '<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; flex-wrap: wrap; gap: 8px;">' +
-                '<div style="font-size: 12.5px; color: #334155;">' +
-                '<span>Attendance Status:</span> <strong style="color: #0f172a; padding: 1px 6px; background: #e2e8f0; border-radius: 4px; font-size: 11.5px;">' + frappe.utils.escape_html(att_status) + '</strong>' +
+                '<div style="font-size: 12.5px; color: #334155; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+                '<span>Attendance Status:</span> <strong style="color: #0f172a; padding: 2px 7px; background: #e2e8f0; border-radius: 4px; font-size: 11.5px;">' + frappe.utils.escape_html(att_status) + '</strong> ' +
+                impact_badge +
                 '</div>' +
                 duration_html +
                 '</div>' +
@@ -403,7 +494,11 @@ function show_checkin_dialog(employee, emp_name, date_ymd, display_date) {
                 '<div><span style="color: #64748b;">Check-in:</span> ' + in_display + '</div>' +
                 '<div><span style="color: #64748b;">Check-out:</span> ' + out_display + '</div>' +
                 '</div>' +
+                meta_line +
                 '</div>' +
+                why_html +
+                leaves_html +
+                requests_html +
                 status_note_html +
                 logs_table_html +
                 '</div>';

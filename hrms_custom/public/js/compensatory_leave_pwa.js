@@ -1,22 +1,52 @@
-// Compensatory Leave Request PWA Extension
+// Comp-Off Credit Request PWA Extension
 (function () {
 	var sessionEmployee = null;
 	var isEmployeeFetchPending = false;
 	var isSubmitting = false;
 
+	function escapeHtml(val) {
+		if (val === null || val === undefined) return "";
+		return String(val)
+			.replace(/&/g, "&amp;")
+			.replace(/</g, "&lt;")
+			.replace(/>/g, "&gt;")
+			.replace(/"/g, "&quot;")
+			.replace(/'/g, "&#39;");
+	}
+
+	function stripHtml(val) {
+		if (!val) return "";
+		var div = document.createElement("div");
+		div.innerHTML = String(val);
+		return (div.textContent || div.innerText || "").trim();
+	}
+
+	function getCookieValue(name) {
+		var match = document.cookie.match(new RegExp("(^| )" + name + "=([^;]+)"));
+		return match ? decodeURIComponent(match[2]) : "";
+	}
+
+	function getTodayYmd() {
+		var d = new Date();
+		var m = String(d.getMonth() + 1).padStart(2, "0");
+		var day = String(d.getDate()).padStart(2, "0");
+		return d.getFullYear() + "-" + m + "-" + day;
+	}
+
 	// 1. Fetch Session Employee
 	function fetchSessionEmployee(callback) {
-		if (sessionEmployee && sessionEmployee.name) {
+		var cookieUser = getCookieValue("user_id");
+		if (sessionEmployee && sessionEmployee.name && (!cookieUser || !sessionEmployee.user_id || sessionEmployee.user_id === cookieUser)) {
 			if (callback) callback(sessionEmployee);
 			return;
 		}
 
-		// Try loading from localStorage cached by frappe-ui
+		// Try loading from localStorage cached by frappe-ui, verifying against current session user
 		try {
 			var cached = localStorage.getItem("hrms:employee");
 			if (cached) {
 				var parsed = JSON.parse(cached);
-				if (parsed && parsed.name) {
+				if (parsed && parsed.name && (!cookieUser || !parsed.user_id || parsed.user_id === cookieUser)) {
 					sessionEmployee = parsed;
 					if (callback) callback(sessionEmployee);
 					return;
@@ -57,6 +87,12 @@
 				? sessionEmployee.employee_name + " (" + sessionEmployee.name + ")"
 				: sessionEmployee.name;
 			empInput.value = label;
+		}
+		var chipEmp = document.getElementById("comp-leave-chip-emp");
+		if (chipEmp && sessionEmployee) {
+			chipEmp.textContent = sessionEmployee.employee_name
+				? sessionEmployee.employee_name + " (" + sessionEmployee.name + ")"
+				: sessionEmployee.name;
 		}
 	}
 
@@ -125,15 +161,21 @@
 
 	function updateLeaveTypeDisplay() {
 		var container = document.getElementById("comp-leave-type-container");
+		var rowWrap = document.getElementById("comp-leave-type-row");
+		var chipType = document.getElementById("comp-leave-chip-type");
 		if (!container) return;
 
 		var types = compensatoryLeaveTypes || ["Comp-Off"];
 		if (types.length <= 1) {
 			var val = types[0] || "Comp-Off";
-			container.innerHTML = '<input type="text" id="comp-leave-type-input" value="' + val + '" class="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-600 cursor-not-allowed" readonly />';
+			container.innerHTML = '<input type="hidden" id="comp-leave-type-input" value="' + escapeHtml(val) + '" />';
+			if (chipType) chipType.textContent = val;
+			if (rowWrap) rowWrap.style.display = "none";
 		} else {
+			if (rowWrap) rowWrap.style.display = "flex";
+			if (chipType) chipType.textContent = types[0];
 			var optionsHtml = types.map(function (t) {
-				return '<option value="' + t + '">' + t + '</option>';
+				return '<option value="' + escapeHtml(t) + '">' + escapeHtml(t) + '</option>';
 			}).join("");
 			container.innerHTML = '<select id="comp-leave-type-select" class="w-full px-3 py-2.5 bg-white border border-gray-300 rounded-lg text-sm text-gray-900 focus:ring-1 focus:ring-gray-900 focus:border-gray-900 outline-none transition-colors">' + optionsHtml + '</select>';
 		}
@@ -149,11 +191,13 @@
 		toast.className = "fixed bottom-6 left-1/2 transform -translate-x-1/2 z-[99999] px-4 py-3 rounded-lg shadow-lg text-sm font-medium flex items-center gap-2 transition-all duration-300";
 		if (isError) {
 			toast.className += " bg-red-600 text-white";
-			toast.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg><span>' + message + '</span>';
+			toast.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="8" x2="12" y2="12"></line><line x1="12" y1="16" x2="12.01" y2="16"></line></svg><span></span>';
 		} else {
 			toast.className += " bg-gray-900 text-white";
-			toast.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg><span>' + message + '</span>';
+			toast.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22c55e" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path><polyline points="22 4 12 14.01 9 11.01"></polyline></svg><span></span>';
 		}
+		var msgSpan = toast.querySelector("span");
+		if (msgSpan) msgSpan.textContent = message == null ? "" : String(message);
 
 		document.body.appendChild(toast);
 		setTimeout(function () {
@@ -196,13 +240,13 @@
 		link.className = "flex flex-row flex-start p-4 items-center justify-between border-b cursor-pointer transition-colors hover:bg-gray-50";
 		link.innerHTML = [
 			'<div class="flex flex-row items-center gap-3 grow">',
-			'  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="h-5 w-5 text-gray-500">',
-			'    <rect width="18" height="18" x="3" y="4" rx="2" ry="2"></rect>',
-			'    <line x1="16" y1="2" x2="16" y2="6"></line>',
-			'    <line x1="8" y1="2" x2="8" y2="6"></line>',
-			'    <line x1="3" y1="10" x2="21" y2="10"></line>',
-			'  </svg>',
-			'  <div class="text-base font-normal text-gray-800">Compensatory Leave Request</div>',
+			'  <span class="aion-ql-icon aion-ql-amber">',
+			'    <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">',
+			'      <circle cx="12" cy="12" r="4"></circle>',
+			'      <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>',
+			'    </svg>',
+			'  </span>',
+			'  <div class="text-base font-normal text-gray-800">Request Comp-Off Credit</div>',
 			'</div>',
 			'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class="feather feather-chevron-right shrink-0 h-5 w-5 text-gray-500">',
 			'  <polyline points="9 18 15 12 9 6"></polyline>',
@@ -250,31 +294,35 @@
 			'    <button id="comp-leave-back-btn" class="p-1 -ml-1 text-gray-700 hover:text-gray-900 rounded-full hover:bg-gray-100 flex items-center justify-center mr-2 cursor-pointer">',
 			'      <svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>',
 			'    </button>',
-			'    <h2 class="text-xl font-bold text-gray-900 truncate">New Compensatory Leave Request</h2>',
+			'    <h2 class="text-xl font-bold text-gray-900 truncate">New Comp-Off Credit Request</h2>',
 			'  </header>',
 			'  <!-- Form Body -->',
 			'  <div class="flex-1 overflow-y-auto p-4 space-y-4 bg-white pb-6">',
-			'    <div class="flex flex-col gap-1.5">',
-			'      <label class="block text-sm font-medium text-gray-700">Employee</label>',
-			'      <input type="text" id="comp-leave-employee-display" class="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-600 cursor-not-allowed" readonly placeholder="Loading employee..." />',
+			'    <div class="p-3 rounded-lg text-xs leading-relaxed" style="background-color: #eff6ff; color: #1e40af; border: 1px solid #bfdbfe;">',
+			'      Claim Comp-Off credit for a Holiday / Weekly Off you worked. To take leave using earned credit, use <strong>Request Leave</strong>.',
 			'    </div>',
-			'    <div class="flex flex-col gap-1.5">',
+			'    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12px;color:#334155;">',
+			'      <span id="comp-leave-chip-emp" style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Loading employee...</span>',
+			'      <span id="comp-leave-chip-type" style="padding:2px 8px;border-radius:9999px;background:#ffffff;border:1px solid #cbd5e1;font-size:11px;font-weight:600;color:#1e293b;white-space:nowrap;">' + escapeHtml((compensatoryLeaveTypes && compensatoryLeaveTypes[0]) || "Comp-Off") + '</span>',
+			'      <input type="hidden" id="comp-leave-employee-display" />',
+			'    </div>',
+			'    <div id="comp-leave-type-row" style="display:none;" class="flex-col gap-1.5">',
 			'      <label class="block text-sm font-medium text-gray-700">Leave Type</label>',
 			'      <div id="comp-leave-type-container">',
-			'        <input type="text" id="comp-leave-type-input" value="' + ((compensatoryLeaveTypes && compensatoryLeaveTypes[0]) || "Loading...") + '" class="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-600 cursor-not-allowed" readonly />',
+			'        <input type="hidden" id="comp-leave-type-input" value="' + escapeHtml((compensatoryLeaveTypes && compensatoryLeaveTypes[0]) || "Loading...") + '" />',
 			'      </div>',
 			'    </div>',
 			'    <div class="flex flex-col gap-1.5">',
 			'      <label class="block text-sm font-medium text-gray-700">Work From Date <span class="text-red-500">*</span></label>',
-			'      <input type="date" id="comp-leave-from-date" class="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-900 focus:bg-white focus:ring-1 focus:ring-gray-900 focus:border-gray-900 outline-none transition-colors" />',
+			'      <input type="date" id="comp-leave-from-date" max="' + getTodayYmd() + '" class="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-900 focus:bg-white focus:ring-1 focus:ring-gray-900 focus:border-gray-900 outline-none transition-colors" />',
 			'    </div>',
 			'    <div class="flex flex-col gap-1.5">',
 			'      <label class="block text-sm font-medium text-gray-700">Work End Date <span class="text-red-500">*</span></label>',
-			'      <input type="date" id="comp-leave-to-date" class="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-900 focus:bg-white focus:ring-1 focus:ring-gray-900 focus:border-gray-900 outline-none transition-colors" />',
+			'      <input type="date" id="comp-leave-to-date" max="' + getTodayYmd() + '" class="w-full px-3 py-2.5 bg-gray-50 border border-gray-200 rounded-lg text-sm text-gray-900 focus:bg-white focus:ring-1 focus:ring-gray-900 focus:border-gray-900 outline-none transition-colors" />',
 			'      <p id="comp-leave-date-error" class="hidden text-xs text-red-500 mt-0.5">Work End Date cannot be before Work From Date</p>',
 			'    </div>',
 			'    <div class="flex items-center pt-1">',
-			'      <input type="checkbox" id="comp-leave-half-day" class="h-4 w-4 text-gray-900 focus:ring-gray-900 border-gray-300 rounded cursor-pointer" />',
+			'      <input type="checkbox" id="comp-leave-half-day" style="width:18px;height:18px;border-radius:4px;border:1.5px solid #94a3b8;accent-color:#111827;cursor:pointer;" />',
 			'      <label for="comp-leave-half-day" class="ml-2 block text-sm font-medium text-gray-700 cursor-pointer">Half Day</label>',
 			'    </div>',
 			'    <div id="comp-leave-half-day-container" class="hidden flex-col gap-1.5">',
@@ -290,7 +338,7 @@
 			'  <!-- Actions Footer matching Frappe HR FormView -->',
 			'  <footer class="p-4 bg-white border-t sticky bottom-0 z-10 shrink-0">',
 			'    <button id="comp-leave-save-btn" class="w-full py-3 bg-gray-900 text-white rounded-lg text-sm font-medium hover:bg-black transition-colors disabled:bg-gray-400 flex items-center justify-center gap-2 cursor-pointer">',
-			'      <span id="comp-leave-btn-label">Save</span>',
+			'      <span id="comp-leave-btn-label">Submit Request</span>',
 			'    </button>',
 			'  </footer>',
 			'</div>'
@@ -459,7 +507,7 @@
 
 		isSubmitting = true;
 		if (saveBtn) saveBtn.disabled = true;
-		if (btnLabel) btnLabel.textContent = "Saving...";
+		if (btnLabel) btnLabel.textContent = "Submitting...";
 
 		var payload = {
 			doc: {
@@ -507,7 +555,7 @@
 								if (msgs.length > 0) serverMsg = msgs.join(" ");
 							} catch (e) {}
 						}
-						throw new Error(serverMsg || (data && data.exception) || "Failed to create Compensatory Leave Request");
+						throw new Error(serverMsg || stripHtml(data && data.exception) || "Failed to create Comp-Off Credit Request");
 					}
 					return data;
 				});
@@ -515,9 +563,9 @@
 			.then(function (data) {
 				isSubmitting = false;
 				if (saveBtn) saveBtn.disabled = false;
-				if (btnLabel) btnLabel.textContent = "Save";
+				if (btnLabel) btnLabel.textContent = "Submit Request";
 
-				showToast("Compensatory Leave Request created successfully!", false);
+				showToast("Comp-Off Credit Request created successfully!", false);
 				resetForm();
 				closeCompensatoryLeavePage();
 				triggerPanelRefresh();
@@ -525,7 +573,7 @@
 			.catch(function (err) {
 				isSubmitting = false;
 				if (saveBtn) saveBtn.disabled = false;
-				if (btnLabel) btnLabel.textContent = "Save";
+				if (btnLabel) btnLabel.textContent = "Submit Request";
 				setFormError(err.message || "An error occurred while saving.");
 			});
 	}
@@ -595,10 +643,38 @@
 	var lastFetchMy = 0;
 	var isFetchingTeam = false;
 	var isFetchingMy = false;
+	var lastKnownCompUser = null;
+	var lastRenderedSig = "";
+
+	function getCookieUser() {
+		try {
+			var m = document.cookie.match(/(?:^|;\s*)user_id=([^;]+)/);
+			return m ? decodeURIComponent(m[1]) : "";
+		} catch (e) {
+			return "";
+		}
+	}
+
+	function resetCompCachesIfUserChanged() {
+		var currentUser = getCookieUser();
+		if (lastKnownCompUser !== null && lastKnownCompUser !== currentUser) {
+			teamRequestsCache = [];
+			myRequestsCache = [];
+			lastFetchTeam = 0;
+			lastFetchMy = 0;
+			isFetchingTeam = false;
+			isFetchingMy = false;
+			lastRenderedTab = null;
+			lastRenderedSig = "";
+		}
+		lastKnownCompUser = currentUser;
+	}
 
 	function triggerPanelRefresh() {
+		resetCompCachesIfUserChanged();
 		lastFetchTeam = 0;
 		lastFetchMy = 0;
+		lastRenderedSig = "";
 		syncRequestsPanel();
 	}
 
@@ -627,32 +703,88 @@
 		return null;
 	}
 
+	function parseLocalYmd(ymd) {
+		if (!ymd) return null;
+		var parts = String(ymd).split("T")[0].split("-");
+		if (parts.length !== 3) return null;
+		return new Date(parseInt(parts[0], 10), parseInt(parts[1], 10) - 1, parseInt(parts[2], 10));
+	}
+
 	function formatDateLabel(fromDate, toDate) {
 		if (!fromDate) return "";
 		try {
-			var d1 = new Date(fromDate);
+			var d1 = parseLocalYmd(fromDate);
+			if (!d1) return escapeHtml(fromDate);
 			var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 			var str1 = d1.getDate() + " " + months[d1.getMonth()];
 			if (!toDate || toDate === fromDate) return str1;
-			var d2 = new Date(toDate);
+			var d2 = parseLocalYmd(toDate);
+			if (!d2) return str1;
 			var str2 = d2.getDate() + " " + months[d2.getMonth()];
 			return str1 + " - " + str2;
 		} catch (e) {
-			return fromDate;
+			return escapeHtml(fromDate);
 		}
 	}
 
-	function fetchCompensatoryRequests(forApproval, callback) {
+	function computeCompOffDays(req) {
+		var d1 = parseLocalYmd(req.work_from_date);
+		var d2 = parseLocalYmd(req.work_end_date || req.work_from_date);
+		var days = 1;
+		if (d1 && d2 && d2 >= d1) {
+			days = Math.round((d2.getTime() - d1.getTime()) / 86400000) + 1;
+		}
+		if (req.half_day) days -= 0.5;
+		return (days > 0 ? days : 0.5) + "d";
+	}
+
+	function getStatusBadgeMeta(req) {
+		var st = req.custom_status || (req.docstatus === 1 ? "Approved" : (req.docstatus === 2 ? "Cancelled" : "Pending Approval"));
+		if (st === "Approved" || req.docstatus === 1) {
+			return {
+				text: "Approved",
+				isPending: false,
+				cls: "text-ink-green-3 bg-transparent border border-outline-green-2",
+				style: "color: rgb(39, 143, 94); border: 1px solid rgb(134, 224, 168); background-color: transparent; border-radius: 9999px; font-size: 12px; height: 20px; padding: 0 6px; white-space: nowrap; flex-shrink: 0;",
+			};
+		}
+		if (st === "Rejected") {
+			return {
+				text: "Rejected",
+				isPending: false,
+				cls: "text-red-700 bg-transparent border border-red-200",
+				style: "color: #b91c1c; border: 1px solid #fecaca; background-color: #fef2f2; border-radius: 9999px; font-size: 12px; height: 20px; padding: 0 6px; white-space: nowrap; flex-shrink: 0;",
+			};
+		}
+		if (st === "Cancelled") {
+			return {
+				text: "Cancelled",
+				isPending: false,
+				cls: "text-gray-500 bg-transparent border border-gray-200",
+				style: "color: #6b7280; border: 1px solid #e5e7eb; background-color: #f9fafb; border-radius: 9999px; font-size: 12px; height: 20px; padding: 0 6px; white-space: nowrap; flex-shrink: 0;",
+			};
+		}
+		return {
+			text: "Pending Approval",
+			isPending: true,
+			cls: "text-ink-gray-6 bg-transparent border border-outline-gray-1",
+			style: "color: rgb(82, 82, 82); border: 1px solid rgb(237, 237, 237); background-color: transparent; border-radius: 9999px; font-size: 12px; height: 20px; padding: 0 6px; white-space: nowrap; flex-shrink: 0;",
+		};
+	}
+
+	var lastRenderedTab = null;
+
+	function fetchCompensatoryRequests(forApproval, callback, forceRefresh) {
 		var now = Date.now();
 		if (forApproval) {
-			if (now - lastFetchTeam < 4000 && !isFetchingTeam) {
+			if (!forceRefresh && now - lastFetchTeam < 30000 && !isFetchingTeam && teamRequestsCache) {
 				if (callback) callback(teamRequestsCache);
 				return;
 			}
 			if (isFetchingTeam) return;
 			isFetchingTeam = true;
 		} else {
-			if (now - lastFetchMy < 4000 && !isFetchingMy) {
+			if (!forceRefresh && now - lastFetchMy < 30000 && !isFetchingMy && myRequestsCache) {
 				if (callback) callback(myRequestsCache);
 				return;
 			}
@@ -660,7 +792,7 @@
 			isFetchingMy = true;
 		}
 
-		fetch("/api/method/hrms_custom.api.compensatory_leave.get_compensatory_leave_requests?for_approval=" + (forApproval ? 1 : 0) + "&limit=10", {
+		fetch("/api/method/hrms_custom.api.compensatory_leave.get_compensatory_leave_requests?for_approval=" + (forApproval ? 1 : 0) + "&limit=50", {
 			headers: { "X-Frappe-CSRF-Token": window.csrf_token || "" }
 		})
 			.then(function (res) { return res.json(); })
@@ -684,6 +816,7 @@
 	}
 
 	function syncRequestsPanel() {
+		resetCompCachesIfUserChanged();
 		var isHome = window.location.pathname.indexOf("/hrms/home") !== -1 || window.location.pathname === "/hrms" || window.location.pathname === "/hrms/";
 		if (!isHome) return;
 
@@ -695,22 +828,44 @@
 		if (!parentPanel) return;
 
 		var isTeam = (activeTab === "team");
+		if (isTeam && parentPanel.querySelector('[data-pwa-team-requests="1"]')) {
+			var staleRows = parentPanel.querySelectorAll("[data-comp-leave-row]");
+			for (var s = 0; s < staleRows.length; s++) staleRows[s].remove();
+			var staleWrap = parentPanel.querySelector("[data-comp-leave-wrapper]");
+			if (staleWrap) staleWrap.remove();
+			lastRenderedTab = activeTab;
+			lastRenderedSig = "";
+			return;
+		}
+		var tabChanged = (lastRenderedTab !== activeTab);
+		lastRenderedTab = activeTab;
 
 		fetchCompensatoryRequests(isTeam, function (requests) {
 			renderRequestsIntoDOM(requests, isTeam, parentPanel, tabContainer);
-		});
+		}, tabChanged);
 	}
 
 	function renderRequestsIntoDOM(requests, isTeam, parentPanel, tabContainer) {
+		if (isTeam && parentPanel.querySelector('[data-pwa-team-requests="1"]')) {
+			return;
+		}
+		var sig = (isTeam ? "team" : "my") + "|" + (requests || []).map(function (req) {
+			return (req.name || "") + ":" + (req.modified || "") + ":" + (req.custom_status || "");
+		}).join(",");
+		var existingRowsCount = parentPanel.querySelectorAll("[data-comp-leave-row]").length;
+		if (sig === lastRenderedSig && existingRowsCount === (requests ? requests.length : 0)) {
+			return;
+		}
+		lastRenderedSig = sig;
+
 		var listContainer = parentPanel.querySelector(".flex.flex-col.bg-white.rounded.mt-5");
 		var emptyState = parentPanel.querySelector(".flex.flex-col.items-center.rounded.p-5.text-sm.text-gray-600");
 
-		if (!requests || requests.length === 0) {
-			// Remove any injected rows
-			var oldRows = parentPanel.querySelectorAll("[data-comp-leave-row]");
-			for (var r = 0; r < oldRows.length; r++) oldRows[r].remove();
+		// Always clear previously injected Comp-Off rows before rendering so tab switch never leaves stale rows
+		var oldRows = parentPanel.querySelectorAll("[data-comp-leave-row]");
+		for (var r = 0; r < oldRows.length; r++) oldRows[r].remove();
 
-			// If we created a custom list wrapper, remove it and restore empty state
+		if (!requests || requests.length === 0) {
 			var customWrapper = parentPanel.querySelector("[data-comp-leave-wrapper]");
 			if (customWrapper) {
 				customWrapper.remove();
@@ -719,7 +874,6 @@
 			return;
 		}
 
-		// We have requests to display
 		if (emptyState) {
 			emptyState.style.display = "none";
 		}
@@ -735,18 +889,10 @@
 			}
 		}
 
-		// Render each request
+		// Render in API order (creation desc: newest first)
 		for (var i = 0; i < requests.length; i++) {
-			var req = requests[i];
-			var existingRow = listContainer.querySelector('[data-comp-leave-row="' + req.name + '"]');
-			if (existingRow) continue;
-
-			var row = createRequestRow(req, isTeam);
-			if (listContainer.firstChild) {
-				listContainer.insertBefore(row, listContainer.firstChild);
-			} else {
-				listContainer.appendChild(row);
-			}
+			var row = createRequestRow(requests[i], isTeam);
+			listContainer.appendChild(row);
 		}
 	}
 
@@ -755,17 +901,11 @@
 		row.className = "flex flex-row p-3.5 items-center justify-between border-b cursor-pointer transition-colors hover:bg-gray-50";
 		row.setAttribute("data-comp-leave-row", req.name);
 
-		var isDraft = (req.docstatus === 0);
-		var badgeText = isDraft ? "Pending Approval" : "Approved";
+		var badge = getStatusBadgeMeta(req);
 		var dateStr = formatDateLabel(req.work_from_date, req.work_end_date);
-		var initial = (req.employee_name || req.employee || "E").charAt(0).toUpperCase();
-
-		var badgeClass = isDraft
-			? "text-ink-gray-6 bg-transparent border border-outline-gray-1"
-			: "text-ink-green-3 bg-transparent border border-outline-green-2";
-		var badgeStyle = isDraft
-			? "color: rgb(82, 82, 82); border: 1px solid rgb(237, 237, 237); background-color: transparent; border-radius: 9999px; font-size: 12px; height: 20px; padding: 0 6px; white-space: nowrap; flex-shrink: 0;"
-			: "color: rgb(39, 143, 94); border: 1px solid rgb(134, 224, 168); background-color: transparent; border-radius: 9999px; font-size: 12px; height: 20px; padding: 0 6px; white-space: nowrap; flex-shrink: 0;";
+		var daysStr = computeCompOffDays(req);
+		var empLabel = escapeHtml(req.employee_name || req.employee || "");
+		var initial = escapeHtml((req.employee_name || req.employee || "E").charAt(0).toUpperCase());
 
 		var html = [
 			'<div class="flex flex-col w-full justify-center gap-2.5">',
@@ -778,16 +918,16 @@
 			'        <line x1="3" y1="10" x2="21" y2="10"></line>',
 			'      </svg>',
 			'      <div class="flex flex-col items-start gap-1.5 truncate">',
-			'        <div class="text-base font-normal text-gray-800 truncate">Compensatory Leave Request</div>',
+			'        <div class="text-base font-normal text-gray-800 truncate">Comp-Off Credit Request</div>',
 			'        <div class="text-xs font-normal text-gray-500 flex items-center">',
-			'          <span>' + dateStr + '</span>',
+			'          <span>' + escapeHtml(dateStr) + '</span>',
 			'          <span class="whitespace-pre"> &middot; </span>',
-			'          <span class="whitespace-nowrap">' + (req.half_day ? "0.5d" : "1d") + '</span>',
+			'          <span class="whitespace-nowrap">' + escapeHtml(daysStr) + '</span>',
 			'        </div>',
 			'      </div>',
 			'    </div>',
 			'    <div class="flex flex-row justify-end items-center gap-2 shrink-0">',
-			'      <div class="inline-flex select-none items-center gap-1 rounded-full h-5 text-xs px-1.5 whitespace-nowrap ' + badgeClass + '" style="' + badgeStyle + '">' + badgeText + '</div>',
+			'      <div class="inline-flex select-none items-center gap-1 rounded-full h-5 text-xs px-1.5 whitespace-nowrap ' + badge.cls + '" style="' + badge.style + '">' + escapeHtml(badge.text) + '</div>',
 			'      <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-chevron-right shrink-0 h-5 w-5 text-gray-500">',
 			'        <polyline points="9 18 15 12 9 6"></polyline>',
 			'      </svg>',
@@ -796,7 +936,7 @@
 			(isTeam ? [
 			'  <div class="flex flex-row items-center gap-2 pl-8">',
 			'    <div class="relative inline-block shrink-0 w-5 h-5 rounded-full" style="width: 20px; height: 20px;"><div class="flex h-full w-full items-center justify-center rounded-full text-xs font-medium uppercase" style="background-color: #f3f4f6; color: #6b7280; width: 100%; height: 100%; border-radius: 9999px;">' + initial + '</div></div>',
-			'    <div class="text-sm text-gray-600 grow">' + (req.employee_name || req.employee) + '</div>',
+			'    <div class="text-sm text-gray-600 grow">' + empLabel + '</div>',
 			'  </div>'
 			].join("") : ''),
 			'</div>'
@@ -822,62 +962,72 @@
 		modal.className = "fixed inset-0 z-[100000] flex flex-col justify-end transition-opacity";
 		modal.style.backgroundColor = "rgba(0, 0, 0, 0.32)";
 
-		var isDraft = (req.docstatus === 0);
-		var initial = (req.employee_name || req.employee || "E").charAt(0).toUpperCase();
-		var dateFormatted = formatDateLabel(req.work_from_date, req.work_end_date) || req.work_from_date;
-		var badgeClass = isDraft
-			? "text-ink-gray-6 bg-transparent border border-outline-gray-1"
-			: "text-ink-green-3 bg-transparent border border-outline-green-2";
-		var badgeStyle = isDraft
-			? "color: rgb(82, 82, 82); border: 1px solid rgb(237, 237, 237); background-color: transparent; border-radius: 9999px; font-size: 12px; height: 20px; padding: 0 6px; white-space: nowrap; flex-shrink: 0;"
-			: "color: rgb(39, 143, 94); border: 1px solid rgb(134, 224, 168); background-color: transparent; border-radius: 9999px; font-size: 12px; height: 20px; padding: 0 6px; white-space: nowrap; flex-shrink: 0;";
+		var badge = getStatusBadgeMeta(req);
+		var isPending = badge.isPending;
+		var initial = escapeHtml((req.employee_name || req.employee || "E").charAt(0).toUpperCase());
+		var empLabel = escapeHtml(req.employee_name || req.employee || "");
+		var dateFormatted = formatDateLabel(req.work_from_date, req.work_end_date) || escapeHtml(req.work_from_date);
+		var daysStr = computeCompOffDays(req);
+		var halfDayLabel = req.half_day ? ("Yes" + (req.half_day_date ? " (" + formatDateLabel(req.half_day_date, req.half_day_date) + ")" : "")) : "No";
 
 		var html = [
 			'<div class="bg-white rounded-t-2xl max-h-[85vh] flex flex-col shadow-2xl overflow-hidden animate-slide-up w-full max-w-lg mx-auto" style="border-top-left-radius: 1rem; border-top-right-radius: 1rem; background-color: #ffffff; max-width: 480px;">',
 			'  <!-- Header -->',
 			'  <div class="w-full flex flex-row gap-2 pt-8 pb-5 border-b justify-center items-center sticky top-0 z-[100] bg-white shrink-0" style="border-bottom: 1px solid #f3f4f6;">',
-			'    <span class="text-gray-900 font-bold text-lg text-center">Compensatory Leave Request</span>',
+			'    <span class="text-gray-900 font-bold text-lg text-center">Comp-Off Credit Request</span>',
 			'  </div>',
 			'  <!-- Request Summary -->',
 			'  <div class="w-full p-4 overflow-auto flex-1">',
 			'    <div class="flex flex-col items-center justify-center gap-5">',
 			'      <div class="flex flex-row items-center justify-between flex w-full">',
 			'        <div class="text-gray-600 text-base">ID</div>',
-			'        <div class="text-gray-900 text-base font-normal">' + req.name + '</div>',
+			'        <div class="text-gray-900 text-base font-normal">' + escapeHtml(req.name) + '</div>',
 			'      </div>',
 			'      <div class="flex flex-row items-center justify-between flex w-full">',
 			'        <div class="text-gray-600 text-base">Leave Type</div>',
-			'        <div class="text-gray-900 text-base font-normal">' + (req.leave_type || (compensatoryLeaveTypes && compensatoryLeaveTypes[0]) || "Comp-Off") + '</div>',
+			'        <div class="text-gray-900 text-base font-normal">' + escapeHtml(req.leave_type || (compensatoryLeaveTypes && compensatoryLeaveTypes[0]) || "Comp-Off") + '</div>',
 			'      </div>',
 			'      <div class="flex flex-row items-center justify-between flex w-full">',
 			'        <div class="text-gray-600 text-base">Work Dates</div>',
-			'        <div class="text-gray-900 text-base font-normal">' + dateFormatted + '</div>',
+			'        <div class="text-gray-900 text-base font-normal">' + escapeHtml(dateFormatted) + ' (' + escapeHtml(daysStr) + ')</div>',
 			'      </div>',
 			'      <div class="flex flex-row items-center justify-between flex w-full">',
 			'        <div class="text-gray-600 text-base">Half Day</div>',
-			'        <div class="text-gray-900 text-base font-normal">' + (req.half_day ? "Yes" : "No") + '</div>',
+			'        <div class="text-gray-900 text-base font-normal">' + escapeHtml(halfDayLabel) + '</div>',
 			'      </div>',
 			'      <div class="flex flex-row items-center justify-between flex w-full">',
 			'        <div class="text-gray-600 text-base">Employee</div>',
 			'        <div class="flex flex-row items-center gap-2">',
 			'          <div class="relative inline-block shrink-0 w-6 h-6 rounded-full" style="width: 24px; height: 24px;"><div class="flex h-full w-full items-center justify-center rounded-full text-xs font-medium uppercase" style="background-color: #f3f4f6; color: #6b7280; width: 100%; height: 100%; border-radius: 9999px;">' + initial + '</div></div>',
-			'          <div class="text-gray-900 text-base font-normal">' + (req.employee_name || req.employee) + '</div>',
+			'          <div class="text-gray-900 text-base font-normal">' + empLabel + '</div>',
 			'        </div>',
 			'      </div>',
 			'      <div class="flex flex-row items-center justify-between flex w-full">',
 			'        <div class="text-gray-600 text-base">Status</div>',
-			'        <div class="inline-flex select-none items-center gap-1 rounded-full h-5 text-xs px-1.5 whitespace-nowrap ' + badgeClass + '" style="' + badgeStyle + '">' + (isDraft ? 'Pending Approval' : 'Approved') + '</div>',
+			'        <div class="inline-flex select-none items-center gap-1 rounded-full h-5 text-xs px-1.5 whitespace-nowrap ' + badge.cls + '" style="' + badge.style + '">' + escapeHtml(badge.text) + '</div>',
 			'      </div>',
 			'      <div class="flex flex-col flex w-full">',
 			'        <div class="text-gray-600 text-base">Reason</div>',
-			'        <div class="text-gray-900 text-base bg-gray-100 rounded py-3 pl-3 pr-3 mt-2 whitespace-pre-wrap" style="background-color: #f3f4f6; border-radius: 0.375rem;">' + (req.reason || "—") + '</div>',
+			'        <div class="text-gray-900 text-base bg-gray-100 rounded py-3 pl-3 pr-3 mt-2 whitespace-pre-wrap" style="background-color: #f3f4f6; border-radius: 0.375rem;">' + escapeHtml(req.reason || "—") + '</div>',
 			'      </div>',
+			(req.custom_rejection_reason ? [
+			'      <div class="flex flex-col flex w-full">',
+			'        <div class="text-red-700 text-sm font-medium">Rejection Reason</div>',
+			'        <div class="text-red-900 text-sm rounded py-2.5 px-3 mt-1 whitespace-pre-wrap" style="background-color: #fef2f2; border: 1px solid #fecaca;">' + escapeHtml(req.custom_rejection_reason) + '</div>',
+			'      </div>'
+			].join("") : ""),
+			(isTeam && isPending ? [
+			'      <div class="flex flex-col flex w-full">',
+			'        <label class="text-gray-600 text-sm mb-1" for="comp-rejection-reason">Rejection Reason (required if rejecting)</label>',
+			'        <textarea id="comp-rejection-reason" rows="2" placeholder="Enter reason for rejection..." class="w-full p-2.5 border border-gray-200 rounded-lg text-sm text-gray-900 outline-none focus:border-gray-900"></textarea>',
+			'      </div>'
+			].join("") : ""),
 			'      <div id="comp-modal-error-box" class="hidden w-full p-3 rounded-lg text-sm" style="background-color: #fef2f2; color: #dc2626; border: 1px solid #fecaca;"></div>',
 			'    </div>',
 			'  </div>',
 			'  <!-- Actions -->',
 			'  <div class="flex w-full flex-row items-center justify-between gap-3 sticky bottom-0 border-t z-[100] p-4 bg-white shrink-0" style="background-color: #ffffff; border-top: 1px solid #f3f4f6;">',
-			(isTeam && isDraft ? [
+			(isTeam && isPending ? [
 			'    <button id="comp-btn-reject" class="w-full py-5 inline-flex items-center justify-center gap-2 transition-colors focus:outline-none text-red-700 bg-surface-red-2 hover:bg-surface-red-3 active:bg-surface-red-4 focus-visible:ring focus-visible:ring-outline-red-2 h-7 text-base px-2 rounded cursor-pointer" style="background-color: #fee2e2; color: #b91c1c; height: 2.75rem; border-radius: 0.375rem; font-weight: 500; border: none;">',
 			'      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>',
 			'      <span>Reject</span>',
@@ -886,11 +1036,18 @@
 			'      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-4 h-4"><polyline points="20 6 9 17 4 12"></polyline></svg>',
 			'      <span>Approve</span>',
 			'    </button>'
+			].join("") : (!isTeam && isPending ? [
+			'    <button id="comp-btn-withdraw" class="w-full py-5 inline-flex items-center justify-center gap-2 transition-colors focus:outline-none text-red-700 h-7 text-base px-2 rounded cursor-pointer" style="background-color: #fee2e2; color: #b91c1c; height: 2.75rem; border-radius: 0.375rem; font-weight: 500; border: none;">',
+			'      <span>Withdraw Request</span>',
+			'    </button>',
+			'    <button id="comp-btn-dismiss" class="w-full py-5 inline-flex items-center justify-center gap-2 transition-colors focus:outline-none text-gray-700 bg-gray-100 hover:bg-gray-200 h-7 text-base px-2 rounded cursor-pointer" style="background-color: #f3f4f6; color: #374151; height: 2.75rem; border-radius: 0.375rem; font-weight: 500; border: none;">',
+			'      <span>Close</span>',
+			'    </button>'
 			].join("") : [
 			'    <button id="comp-btn-dismiss" class="w-full py-5 inline-flex items-center justify-center gap-2 transition-colors focus:outline-none text-gray-700 bg-gray-100 hover:bg-gray-200 h-7 text-base px-2 rounded cursor-pointer" style="background-color: #f3f4f6; color: #374151; height: 2.75rem; border-radius: 0.375rem; font-weight: 500; border: none;">',
 			'      <span>Close</span>',
 			'    </button>'
-			].join("")),
+			].join(""))),
 			'  </div>',
 			'</div>'
 		].join("");
@@ -911,6 +1068,8 @@
 
 		var approveBtn = document.getElementById("comp-btn-approve");
 		var rejectBtn = document.getElementById("comp-btn-reject");
+		var withdrawBtn = document.getElementById("comp-btn-withdraw");
+		var reasonTextarea = document.getElementById("comp-rejection-reason");
 		var errorBox = document.getElementById("comp-modal-error-box");
 
 		if (approveBtn) {
@@ -927,7 +1086,7 @@
 						"Content-Type": "application/json",
 						"X-Frappe-CSRF-Token": window.csrf_token || "",
 					},
-					body: JSON.stringify({ docname: req.name }),
+					body: JSON.stringify({ docname: req.name, expected_modified: req.modified }),
 				})
 					.then(function (res) {
 						return res.json().then(function (data) {
@@ -938,14 +1097,14 @@
 									var mObj = JSON.parse(parsed[0]);
 									msg = mObj.message || msg;
 								} catch (e) {}
-								throw new Error(msg);
+								throw new Error(stripHtml(msg) || "Failed to approve request");
 							}
 							return data;
 						});
 					})
 					.then(function () {
 						closeModal();
-						showToast("Compensatory Leave Request approved successfully!", false);
+						showToast("Comp-Off Credit Request approved successfully!", false);
 						triggerPanelRefresh();
 					})
 					.catch(function (err) {
@@ -963,6 +1122,15 @@
 		if (rejectBtn) {
 			rejectBtn.onclick = function () {
 				if (rejectBtn.disabled) return;
+				var reasonVal = reasonTextarea ? (reasonTextarea.value || "").trim() : "";
+				if (reasonTextarea && !reasonVal) {
+					if (errorBox) {
+						errorBox.textContent = "Please enter a rejection reason.";
+						errorBox.classList.remove("hidden");
+					}
+					reasonTextarea.focus();
+					return;
+				}
 				rejectBtn.disabled = true;
 				if (approveBtn) approveBtn.disabled = true;
 				rejectBtn.innerHTML = '<span>Rejecting...</span>';
@@ -974,7 +1142,7 @@
 						"Content-Type": "application/json",
 						"X-Frappe-CSRF-Token": window.csrf_token || "",
 					},
-					body: JSON.stringify({ docname: req.name }),
+					body: JSON.stringify({ docname: req.name, reason: reasonVal }),
 				})
 					.then(function (res) {
 						return res.json().then(function (data) {
@@ -985,14 +1153,14 @@
 									var mObj = JSON.parse(parsed[0]);
 									msg = mObj.message || msg;
 								} catch (e) {}
-								throw new Error(msg);
+								throw new Error(stripHtml(msg) || "Failed to reject request");
 							}
 							return data;
 						});
 					})
 					.then(function () {
 						closeModal();
-						showToast("Compensatory Leave Request rejected.", false);
+						showToast("Comp-Off Credit Request rejected.", false);
 						triggerPanelRefresh();
 					})
 					.catch(function (err) {
@@ -1001,6 +1169,51 @@
 						rejectBtn.innerHTML = '<span>Reject</span>';
 						if (errorBox) {
 							errorBox.textContent = err.message || "An error occurred during rejection.";
+							errorBox.classList.remove("hidden");
+						}
+					});
+			};
+		}
+
+		if (withdrawBtn) {
+			withdrawBtn.onclick = function () {
+				if (withdrawBtn.disabled) return;
+				withdrawBtn.disabled = true;
+				withdrawBtn.innerHTML = '<span>Withdrawing...</span>';
+				if (errorBox) errorBox.classList.add("hidden");
+
+				fetch("/api/method/hrms_custom.api.compensatory_leave.cancel_compensatory_leave_request", {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						"X-Frappe-CSRF-Token": window.csrf_token || "",
+					},
+					body: JSON.stringify({ docname: req.name }),
+				})
+					.then(function (res) {
+						return res.json().then(function (data) {
+							if (!res.ok) {
+								var msg = (data && (data._server_messages || data.exception)) || "Failed to withdraw request";
+								try {
+									var parsed = JSON.parse(data._server_messages);
+									var mObj = JSON.parse(parsed[0]);
+									msg = mObj.message || msg;
+								} catch (e) {}
+								throw new Error(stripHtml(msg) || "Failed to withdraw request");
+							}
+							return data;
+						});
+					})
+					.then(function () {
+						closeModal();
+						showToast("Comp-Off Credit Request withdrawn.", false);
+						triggerPanelRefresh();
+					})
+					.catch(function (err) {
+						withdrawBtn.disabled = false;
+						withdrawBtn.innerHTML = '<span>Withdraw Request</span>';
+						if (errorBox) {
+							errorBox.textContent = err.message || "An error occurred while withdrawing.";
 							errorBox.classList.remove("hidden");
 						}
 					});
@@ -1032,6 +1245,9 @@
 	});
 
 	function scan() {
+		if (!compensatoryLeaveTypes && !isLeaveTypeFetchPending) {
+			fetchCompensatoryLeaveTypes();
+		}
 		ensureQuickLink();
 		if (window.location.hash === "#compensatory-leave-request") {
 			var page = document.getElementById("compensatory-leave-page-container");
@@ -1042,11 +1258,23 @@
 		syncRequestsPanel();
 	}
 
+	function isGuestOrLogin() {
+		if (window.location && window.location.pathname && window.location.pathname.indexOf("/hrms/login") !== -1) return true;
+		var m = document.cookie.match(/(?:^|; )user_id=([^;]*)/);
+		var u = m ? decodeURIComponent(m[1]) : "";
+		return !u || u === "Guest";
+	}
+
 	var scanPending = null;
 	function scheduleScan() {
 		if (scanPending) return;
 		scanPending = requestAnimationFrame(function () {
 			scanPending = null;
+			if (isGuestOrLogin()) {
+				sessionEmployee = null;
+				compensatoryLeaveTypes = null;
+				return;
+			}
 			scan();
 		});
 	}
@@ -1068,7 +1296,20 @@
 
 	observer.observe(document.body, { subtree: true, childList: true });
 
-	fetchCompensatoryLeaveTypes();
+	if (!isGuestOrLogin()) {
+		fetchCompensatoryLeaveTypes();
+	}
 	scheduleScan();
-	setInterval(scheduleScan, 1500);
+	document.addEventListener("visibilitychange", function () {
+		if (!document.hidden) {
+			lastFetchMy = 0;
+			lastFetchTeam = 0;
+			scheduleScan();
+		}
+	});
+	window.addEventListener("hrms:refresh-data", function () {
+		lastFetchMy = 0;
+		lastFetchTeam = 0;
+		scheduleScan();
+	});
 })();

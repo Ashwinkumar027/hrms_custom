@@ -212,7 +212,20 @@ def compute_actual_shift_end(attendance_date, start_time, end_time, allow_check_
     return base_dt + timedelta(minutes=int(allow_check_out_after_shift_end_time or 0))
 
 
+def _is_auto_attendance_job_stopped():
+    return bool(
+        frappe.db.get_value(
+            "Scheduled Job Type",
+            {"method": "hrms.hr.doctype.shift_type.shift_type.process_auto_attendance_for_all_shifts"},
+            "stopped",
+        )
+    )
+
+
 def _is_shift_unprocessed(shift_type_name, attendance_date):
+    if _is_auto_attendance_job_stopped():
+        return True
+
     shift = frappe.db.get_value(
         "Shift Type",
         shift_type_name,

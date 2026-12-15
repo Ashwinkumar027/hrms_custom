@@ -138,6 +138,8 @@ class IntegrationTestFollowDocumentPatch(IntegrationTestCase):
 		attendance_request.reason = "Regularization"
 		attendance_request.from_date = frappe.utils.today()
 		attendance_request.to_date = frappe.utils.today()
+		attendance_request.custom_from_time = "09:00:00"
+		attendance_request.custom_to_time = "18:00:00"
 		attendance_request.insert(ignore_permissions=True)
 		self.assertTrue(attendance_request.name)
 

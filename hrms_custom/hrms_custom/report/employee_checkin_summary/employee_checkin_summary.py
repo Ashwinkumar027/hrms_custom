@@ -1,13 +1,14 @@
 import frappe
 from frappe import _
-from frappe.utils import add_days, add_to_date, format_date, getdate, today
+from frappe.utils import add_days, add_to_date, cint, flt, format_date, get_datetime, getdate, today
 from hrms_custom.hrms_custom.report.consolidated_attendance_sheet.consolidated_attendance_sheet import (
     _get_downward_chain,
+    _get_holiday_maps,
 )
 
 
 def execute(filters=None):
-    filters = filters or frappe._dict()
+    filters = frappe._dict(filters or {})
     if filters.get("status") == "Not Checked In":
         return execute_not_checked_in(filters)
 
@@ -25,39 +26,61 @@ def get_columns():
         {"label": _("Check In"), "fieldname": "check_in", "fieldtype": "Data", "width": 95, "align": "center"},
         {"label": _("Check Out"), "fieldname": "check_out", "fieldtype": "Data", "width": 95, "align": "center"},
         {"label": _("Working Hours"), "fieldname": "working_hours", "fieldtype": "Data", "width": 110, "align": "center"},
+        {"label": _("Arrival Status"), "fieldname": "arrival_status", "fieldtype": "Data", "width": 130, "align": "center"},
+        {"label": _("Checkout Type"), "fieldname": "auto_closed", "fieldtype": "Data", "width": 130, "align": "center"},
         {"label": _("Check-in GPS"), "fieldname": "check_in_lat_long", "fieldtype": "Data", "width": 145},
         {"label": _("Check-out GPS"), "fieldname": "check_out_lat_long", "fieldtype": "Data", "width": 145},
-        {"label": _("Checkout Type"), "fieldname": "auto_closed", "fieldtype": "Data", "width": 115, "align": "center"},
         {"label": _("Shift"), "fieldname": "shift", "fieldtype": "Link", "options": "Shift Type", "width": 130},
-        {"label": _("Location"), "fieldname": "location", "fieldtype": "Data", "width": 140},
+        {"label": _("Check-in Location"), "fieldname": "location", "fieldtype": "Data", "width": 145},
+        {"label": _("Check-out Location"), "fieldname": "check_out_location", "fieldtype": "Data", "width": 145},
         {"label": _("Company"), "fieldname": "company", "fieldtype": "Link", "options": "Company", "width": 160},
         {"label": _("Department"), "fieldname": "department", "fieldtype": "Link", "options": "Department", "width": 140},
         {"label": _("Branch"), "fieldname": "branch", "fieldtype": "Link", "options": "Branch", "width": 120},
     ]
 
 
-def get_employees(filters):
-    emp_filters = {"status": "Active"}
+def get_employees(filters, start_date=None, end_date=None):
+    emp_filters = {}
     if filters.get("employee"):
         emp_filters["name"] = filters.employee
     if filters.get("company"):
         emp_filters["company"] = filters.company
-    if filters.get("department"):
+    if filters.get("department") and filters.department != "All Departments":
         emp_filters["department"] = filters.department
     if filters.get("branch"):
         emp_filters["branch"] = filters.branch
 
-    employees = frappe.get_all(
+    employees = frappe.get_list(
         "Employee",
         filters=emp_filters,
-        fields=["name", "employee_name", "company", "department", "branch"],
+        fields=[
+            "name",
+            "employee_name",
+            "status",
+            "company",
+            "department",
+            "branch",
+            "holiday_list",
+            "date_of_joining",
+            "relieving_date",
+        ],
     )
 
     if filters.get("reports_to"):
-        allowed = _get_downward_chain(filters.reports_to)
+        allowed = _get_downward_chain(filters.reports_to, include_left_since=start_date)
         employees = [e for e in employees if e.name in allowed]
 
-    return {e.name: e for e in employees}
+    filtered = {}
+    for e in employees:
+        doj = getdate(e.date_of_joining) if e.date_of_joining else None
+        rel = getdate(e.relieving_date) if e.relieving_date else None
+        if filters.get("employee"):
+            filtered[e.name] = e
+        elif e.status == "Active" and (not end_date or not doj or doj <= end_date):
+            filtered[e.name] = e
+        elif e.status == "Left" and start_date and rel and rel >= start_date and (not doj or doj <= end_date):
+            filtered[e.name] = e
+    return filtered
 
 
 def _format_lat_long(log):
@@ -65,28 +88,15 @@ def _format_lat_long(log):
         return ""
     lat = getattr(log, "latitude", None)
     lon = getattr(log, "longitude", None)
-
     if isinstance(lat, str):
         lat = lat.strip() or None
     if isinstance(lon, str):
         lon = lon.strip() or None
 
-    lat_val = None
-    lon_val = None
-    if lat is not None:
-        try:
-            lat_val = float(lat)
-        except (ValueError, TypeError):
-            lat_val = None
-
-    if lon is not None:
-        try:
-            lon_val = float(lon)
-        except (ValueError, TypeError):
-            lon_val = None
-
-    has_lat = lat_val is not None and lat_val != 0.0
-    has_lon = lon_val is not None and lon_val != 0.0
+    lat_val = flt(lat) if lat is not None else None
+    lon_val = flt(lon) if lon is not None else None
+    has_lat = bool(lat_val)
+    has_lon = bool(lon_val)
 
     if has_lat and has_lon:
         return f"{lat}, {lon}"
@@ -97,21 +107,59 @@ def _format_lat_long(log):
     return ""
 
 
+def _resolve_shift_cutoffs(shift_names):
+    if not shift_names:
+        return {}
+    rows = frappe.get_all(
+        "Shift Type",
+        filters={"name": ["in", list(shift_names)]},
+        fields=[
+            "name",
+            "start_time",
+            "end_time",
+            "enable_late_entry_marking",
+            "late_entry_grace_period",
+            "custom_late_entry_grace_day_time_limit",
+        ],
+    )
+    out = {}
+    for st in rows:
+        out[st.name] = {
+            "start_time": st.start_time,
+            "end_time": st.end_time,
+            "is_night": bool(st.end_time <= st.start_time),
+            "enable_late": cint(st.enable_late_entry_marking),
+            "grace_mins": cint(st.late_entry_grace_period) if st.late_entry_grace_period is not None else 16,
+            "lop_mins": cint(st.custom_late_entry_grace_day_time_limit) if st.custom_late_entry_grace_day_time_limit is not None else 31,
+        }
+    return out
+
+
 def get_data(filters):
+    if not filters.get("start_date") or not filters.get("end_date"):
+        frappe.throw(_("Start Date and End Date are required."))
     start_date = getdate(filters.get("start_date"))
     end_date = getdate(filters.get("end_date"))
+    if start_date > end_date:
+        frappe.throw(_("Start Date cannot be greater than End Date."))
+    if (end_date - start_date).days + 1 > 90:
+        frappe.throw(_("Please set a date range of 90 days or less."))
 
-    employee_map = get_employees(filters)
+    employee_map = get_employees(filters, start_date=start_date, end_date=end_date)
     if not employee_map:
         return []
 
+    emp_ids = list(employee_map.keys())
+
+    # Include 1 day before start_date to handle overnight shifts cleanly, and 1 day after end_date for morning OUT
     logs = frappe.get_all(
         "Employee Checkin",
         filters={
-            "employee": ["in", list(employee_map.keys())],
-            "time": ["between", [str(start_date) + " 00:00:00", str(add_to_date(end_date, days=1)) + " 23:59:59"]],
+            "employee": ["in", emp_ids],
+            "time": ["between", [f"{add_days(start_date, -1)} 00:00:00", f"{add_days(end_date, 1)} 23:59:59"]],
         },
         fields=[
+            "name",
             "employee",
             "log_type",
             "time",
@@ -125,64 +173,209 @@ def get_data(filters):
         order_by="employee asc, time asc",
     )
 
+    shift_names = {l.shift for l in logs if l.shift}
+    # Preload Shift Assignments and Employee default_shift for logs missing Employee Checkin.shift
+    sa_rows = frappe.get_all(
+        "Shift Assignment",
+        filters={
+            "employee": ["in", emp_ids],
+            "docstatus": 1,
+            "start_date": ["<=", end_date],
+        },
+        fields=["employee", "shift_type", "start_date", "end_date"],
+        order_by="start_date desc",
+    )
+    sa_by_emp = {}
+    for sa in sa_rows:
+        if sa.shift_type:
+            shift_names.add(sa.shift_type)
+            sa_by_emp.setdefault(sa.employee, []).append(sa)
+
+    emp_default_shifts = {
+        r.name: r.default_shift
+        for r in frappe.get_all(
+            "Employee",
+            filters={"name": ["in", emp_ids]},
+            fields=["name", "default_shift"],
+        )
+        if r.default_shift
+    }
+    for dsh in emp_default_shifts.values():
+        shift_names.add(dsh)
+
+    shift_meta = _resolve_shift_cutoffs(shift_names)
+
     grouped = {}
     for log in logs:
         shift_date = getdate(log.shift_start) if log.shift_start else getdate(log.time)
-        if shift_date < start_date or shift_date > end_date:
+        # Night-shift fallback when shift_start is NULL: early-morning OUT (< 12:00) on overnight shift with no IN on shift_date
+        if not log.shift_start and log.log_type == "OUT" and log.time.hour < 12:
+            prev_day = add_days(shift_date, -1)
+            eff_shift = log.shift or ""
+            if not eff_shift:
+                for sa in sa_by_emp.get(log.employee, []):
+                    if getdate(sa.start_date) <= prev_day and (not sa.end_date or getdate(sa.end_date) >= prev_day):
+                        eff_shift = sa.shift_type
+                        break
+            if not eff_shift:
+                eff_shift = emp_default_shifts.get(log.employee, "")
+            st = shift_meta.get(eff_shift)
+            if st and st["is_night"]:
+                prev_logs = grouped.get((log.employee, prev_day), [])
+                if any(l.log_type == "IN" for l in prev_logs):
+                    shift_date = prev_day
+        grouped.setdefault((log.employee, shift_date), []).append(log)
+
+    # Fetch submitted Attendance, active Attendance Requests, and Leave Applications in range
+    att_rows = frappe.get_all(
+        "Attendance",
+        filters={
+            "employee": ["in", emp_ids],
+            "attendance_date": ["between", [start_date, end_date]],
+            "docstatus": 1,
+        },
+        fields=[
+            "employee",
+            "attendance_date",
+            "status",
+            "leave_type",
+            "half_day_status",
+            "custom_late_grace_used",
+            "custom_late_lop_applied",
+            "custom_absent_due_to_missing_checkout",
+            "custom_permission_regularized",
+            "custom_permission_type",
+            "custom_attendance_request",
+            "attendance_request",
+        ],
+    )
+    att_map = {(a.employee, getdate(a.attendance_date)): a for a in att_rows}
+
+    ar_rows = frappe.get_all(
+        "Attendance Request",
+        filters={
+            "employee": ["in", emp_ids],
+            "docstatus": ["in", [0, 1]],
+            "from_date": ["<=", end_date],
+            "to_date": [">=", start_date],
+        },
+        fields=["name", "employee", "reason", "from_date", "to_date", "docstatus", "workflow_state"],
+    )
+    approved_ar_map = {}
+    pending_ar_map = {}
+    for ar in ar_rows:
+        wf = (ar.workflow_state or "").strip()
+        if ar.docstatus == 0 and wf in ("Rejected", "Cancelled"):
             continue
-        key = (log.employee, shift_date)
-        if key not in grouped:
-            grouped[key] = []
-        grouped[key].append(log)
+        curr = max(getdate(ar.from_date), start_date)
+        last = min(getdate(ar.to_date), end_date)
+        while curr <= last:
+            if ar.docstatus == 1:
+                approved_ar_map[(ar.employee, curr)] = ar.reason
+            else:
+                pending_ar_map[(ar.employee, curr)] = ar.reason
+            curr = add_days(curr, 1)
+
+    la_rows = frappe.get_all(
+        "Leave Application",
+        filters={
+            "employee": ["in", emp_ids],
+            "docstatus": 1,
+            "status": "Approved",
+            "from_date": ["<=", end_date],
+            "to_date": [">=", start_date],
+        },
+        fields=["employee", "leave_type", "from_date", "to_date", "half_day", "half_day_date"],
+    )
+    approved_full_leave = set()
+    for la in la_rows:
+        curr = max(getdate(la.from_date), start_date)
+        last = min(getdate(la.to_date), end_date)
+        while curr <= last:
+            is_half = bool(cint(la.half_day) and (not la.half_day_date or getdate(la.half_day_date) == curr))
+            if not is_half:
+                approved_full_leave.add((la.employee, curr))
+            curr = add_days(curr, 1)
 
     data = []
     status_filter = filters.get("status")
 
     for (employee, log_date), day_logs in sorted(grouped.items(), key=lambda x: (x[0][1], x[0][0])):
+        if log_date < start_date or log_date > end_date:
+            continue
         emp = employee_map.get(employee)
         if not emp:
             continue
 
         ins = [l for l in day_logs if l.log_type == "IN"]
         outs = [l for l in day_logs if l.log_type == "OUT"]
-
         first_in = ins[0] if ins else None
-        last_out = outs[-1] if outs else None
 
-        # Determine status
+        open_in = None
+        paired_secs = 0
+        last_real_out = None
+        last_auto_out = None
+        for dl in day_logs:
+            if dl.log_type == "IN":
+                if open_in is None:
+                    open_in = dl
+            elif dl.log_type == "OUT":
+                if cint(dl.custom_auto_closed):
+                    if open_in is not None or last_real_out is None:
+                        last_auto_out = dl
+                    open_in = None
+                elif open_in is not None:
+                    seg_secs = (dl.time - open_in.time).total_seconds()
+                    if seg_secs >= 60:
+                        paired_secs += int(seg_secs)
+                        last_real_out = dl
+                        open_in = None
+                elif not last_real_out and first_in and (dl.time - first_in.time).total_seconds() >= 60:
+                    last_real_out = dl
+
         auto_closed = ""
-        if last_out and last_out.custom_auto_closed:
+        last_out = None
+        if not first_in:
+            last_out = outs[-1] if outs else None
+            row_status = "Missing Check-in"
+        elif open_in is not None:
+            last_out = last_real_out or (outs[-1] if outs else None)
+            row_status = "Missing Check-out"
+        elif last_auto_out and (not last_real_out or last_auto_out.time >= last_real_out.time):
+            last_out = last_auto_out
             auto_closed = "AUTO"
             row_status = "Auto Closed"
-        elif not first_in:
-            row_status = "Missing Check-in"
-        elif not last_out:
-            row_status = "Missing Check-out"
-        else:
+        elif last_real_out:
+            last_out = last_real_out
             row_status = "Completed"
+        else:
+            last_out = outs[-1] if outs else None
+            row_status = "Missing Check-out"
 
-        # Apply status filter if specified
-        if status_filter and row_status != status_filter:
+        is_regularized = (
+            (employee, log_date) in approved_full_leave
+            or approved_ar_map.get((employee, log_date), "").strip().lower() in ("regularization", "on duty", "work from home")
+        )
+        if status_filter == "Unregularized Anomalies":
+            if row_status not in ("Missing Check-out", "Missing Check-in", "Auto Closed") or is_regularized:
+                continue
+        elif status_filter and row_status != status_filter:
             continue
 
-        # Calculate working hours between first IN and very last OUT (only for real checkouts, not auto-closed)
         working_hours = "-"
-        if first_in and last_out and not last_out.custom_auto_closed and last_out.time > first_in.time:
-            diff = last_out.time - first_in.time
-            total_secs = int(diff.total_seconds())
-            hrs = total_secs // 3600
-            mins = (total_secs % 3600) // 60
-            working_hours = f"{hrs}h {mins:02d}m"
+        if paired_secs >= 60:
+            working_hours = f"{paired_secs // 3600}h {(paired_secs % 3600) // 60:02d}m"
 
-        location = ""
-        if first_in and first_in.custom_validated_shift_location:
-            location = first_in.custom_validated_shift_location
-
-        shift = ""
-        if first_in and first_in.shift:
-            shift = first_in.shift
-        elif last_out and last_out.shift:
-            shift = last_out.shift
+        shift = (first_in.shift if first_in and first_in.shift else (last_out.shift if last_out else "")) or ""
+        if not shift:
+            for sa in sa_by_emp.get(employee, []):
+                if getdate(sa.start_date) <= log_date and (not sa.end_date or getdate(sa.end_date) >= log_date):
+                    shift = sa.shift_type
+                    break
+        if not shift:
+            shift = emp_default_shifts.get(employee, "")
+        att = att_map.get((employee, log_date))
+        arrival_status = _compute_arrival_status(first_in, log_date, shift, shift_meta, att, approved_ar_map.get((employee, log_date)))
 
         data.append({
             "employee": employee,
@@ -191,18 +384,54 @@ def get_data(filters):
             "check_in": first_in.time.strftime("%H:%M") if first_in else "",
             "check_out": last_out.time.strftime("%H:%M") if last_out else "",
             "working_hours": working_hours,
-            "check_in_lat_long": _format_lat_long(first_in),
-            "check_out_lat_long": _format_lat_long(last_out),
+            "arrival_status": arrival_status,
             "auto_closed": auto_closed,
             "status": row_status,
+            "check_in_lat_long": _format_lat_long(first_in),
+            "check_out_lat_long": _format_lat_long(last_out),
             "shift": shift,
-            "location": location,
+            "location": (first_in.custom_validated_shift_location if first_in else "") or "",
+            "check_out_location": (last_out.custom_validated_shift_location if last_out and not cint(last_out.custom_auto_closed) else "") or "",
             "company": emp.company,
             "department": emp.department,
             "branch": emp.branch,
         })
 
     return data
+
+
+def _compute_arrival_status(first_in, log_date, shift, shift_meta, att, approved_reason):
+    if att and cint(att.custom_permission_regularized) == 1 and (att.custom_permission_type or "").lower() == "late in":
+        return "Regularized"
+    if (approved_reason or "").strip().lower() in ("regularization", "late in", "on duty", "work from home"):
+        return "Regularized"
+
+    if not first_in:
+        return "Missing In"
+
+    if att:
+        if cint(att.custom_late_lop_applied) == 1:
+            return "Late LOP"
+        if cint(att.custom_late_grace_used) == 1:
+            return "Grace Used"
+        if att.status in ("Present", "Work From Home"):
+            return "On Time"
+
+    st = shift_meta.get(shift)
+    if not st or not st["enable_late"]:
+        return "On Time"
+
+    start_dt = get_datetime(f"{log_date} {st['start_time']}")
+    if st["is_night"] and first_in.time < start_dt and first_in.time.hour < 12 and start_dt.hour >= 12:
+        start_dt = add_days(start_dt, -1)
+    grace_cutoff = start_dt + frappe.utils.datetime.timedelta(minutes=st["grace_mins"])
+    lop_cutoff = start_dt + frappe.utils.datetime.timedelta(minutes=st["lop_mins"])
+
+    if first_in.time >= lop_cutoff:
+        return "Late LOP"
+    if first_in.time >= grace_cutoff:
+        return "Grace Used"
+    return "On Time"
 
 
 def _get_kpi_summary_html(data):
@@ -221,13 +450,15 @@ def _get_kpi_summary_html(data):
             auto_closed_count += 1
 
         wh = r.get("working_hours", "-")
-        if wh and wh != "-" and "h" in wh:
+        if wh and wh != "-" and "h" in wh and status == "Completed":
             try:
                 parts = wh.split("h")
                 hrs = int(parts[0].strip())
                 mins = int(parts[1].replace("m", "").strip())
-                total_duration_secs += hrs * 3600 + mins * 60
-                valid_duration_count += 1
+                secs = hrs * 3600 + mins * 60
+                if secs >= 60:
+                    total_duration_secs += secs
+                    valid_duration_count += 1
             except Exception:
                 pass
 
@@ -236,7 +467,7 @@ def _get_kpi_summary_html(data):
         avg_hrs = (total_duration_secs / valid_duration_count) / 3600.0
         avg_wh = f"{avg_hrs:.1f}h"
 
-    cards_html = f"""
+    return f"""
     <div style="display: flex; gap: 14px; margin-bottom: 14px; flex-wrap: wrap; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
         <div style="flex: 1; min-width: 170px; background: #ffffff; border: 1px solid #e2e8f0; border-radius: 8px; padding: 10px 14px; box-shadow: 0 1px 3px rgba(0,0,0,0.04); border-left: 4px solid #3b82f6;">
             <div style="font-size: 11px; font-weight: 600; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px;">Total Logged Shifts</div>
@@ -256,7 +487,6 @@ def _get_kpi_summary_html(data):
         </div>
     </div>
     """
-    return cards_html
 
 
 def get_not_checked_in_columns():
@@ -272,17 +502,14 @@ def get_not_checked_in_columns():
 
 
 def execute_not_checked_in(filters):
+    if not filters.get("start_date") or not filters.get("end_date"):
+        frappe.throw(_("Start Date and End Date are required."))
     start_date = getdate(filters.get("start_date"))
     end_date = getdate(filters.get("end_date"))
 
-    if not start_date or not end_date:
-        frappe.throw(_("Start Date and End Date are required."))
-
     if start_date > end_date:
         frappe.throw(_("Start Date cannot be greater than End Date."))
-
-    total_days = (end_date - start_date).days + 1
-    if total_days > 31:
+    if (end_date - start_date).days + 1 > 31:
         frappe.throw(_("Date range cannot exceed 31 days."))
 
     today_date = getdate(today())
@@ -290,12 +517,10 @@ def execute_not_checked_in(filters):
         frappe.throw(_("Start date is in the future."))
 
     effective_end_date = min(end_date, today_date)
-    includes_today = (start_date <= today_date <= end_date)
-
+    includes_today = start_date <= today_date <= end_date
     columns = get_not_checked_in_columns()
 
-    # Reusing existing employee-selection code (respects existing filters)
-    employee_map = get_employees(filters)
+    employee_map = get_employees(filters, start_date=start_date, end_date=effective_end_date)
     if not employee_map:
         start_str = format_date(start_date)
         end_str = format_date(effective_end_date)
@@ -305,59 +530,21 @@ def execute_not_checked_in(filters):
         message = f"""<div style="font-size: 13px; font-weight: 500; color: #334155; padding: 10px 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 12px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">{msg_text}</div>"""
         return columns, [], message, None
 
-    emp_names = list(employee_map.keys())
+    emp_list = list(employee_map.values())
+    emp_names = [e.name for e in emp_list]
+    resolve_holiday, _ = _get_holiday_maps(emp_list, start_date, effective_end_date)
 
-    # 1. Batched query for Employee joining/relieving dates and holiday lists
-    emp_docs = frappe.get_all(
-        "Employee",
-        filters={"name": ["in", emp_names]},
-        fields=["name", "date_of_joining", "relieving_date", "holiday_list", "company"],
-    )
-    emp_details = {e.name: e for e in emp_docs}
-
-    # 2. Batched query for Company default holiday lists
-    companies = list({e.company for e in emp_docs if e.company})
-    company_hl_map = {}
-    if companies:
-        comp_docs = frappe.get_all(
-            "Company",
-            filters={"name": ["in", companies]},
-            fields=["name", "default_holiday_list"],
-        )
-        company_hl_map = {c.name: c.default_holiday_list for c in comp_docs if c.default_holiday_list}
-
-    # 3. Collect distinct holiday lists (excluding optional holiday lists)
-    holiday_lists = set()
-    for e in emp_docs:
-        hl = e.holiday_list or company_hl_map.get(e.company)
-        if hl and "optional" not in hl.lower():
-            holiday_lists.add(hl)
-
-    # 4. Batched query for holidays in date range
-    holiday_set = set()
-    if holiday_lists:
-        holidays = frappe.get_all(
-            "Holiday",
-            filters={
-                "parent": ["in", list(holiday_lists)],
-                "holiday_date": ["between", [start_date, effective_end_date]],
-            },
-            fields=["parent", "holiday_date"],
-        )
-        holiday_set = {(h.parent, getdate(h.holiday_date)) for h in holidays}
-
-    # 5. Batched query for Employee Checkins in date range
     checkins = frappe.get_all(
         "Employee Checkin",
         filters={
             "employee": ["in", emp_names],
-            "time": ["between", [f"{start_date} 00:00:00", f"{effective_end_date} 23:59:59"]],
+            "log_type": "IN",
+            "time": ["between", [f"{add_days(start_date, -1)} 18:00:00", f"{add_days(effective_end_date, 1)} 12:00:00"]],
         },
-        fields=["employee", "time"],
+        fields=["employee", "time", "shift_start"],
     )
-    checked_in_set = {(c.employee, getdate(c.time)) for c in checkins}
+    checked_in_set = {(c.employee, getdate(c.shift_start or c.time)) for c in checkins}
 
-    # 6. Batched query for submitted Attendance records in date range
     attendances = frappe.get_all(
         "Attendance",
         filters={
@@ -369,56 +556,38 @@ def execute_not_checked_in(filters):
     )
     att_status_map = {(a.employee, getdate(a.attendance_date)): a.status for a in attendances}
 
-    # 7. Generate list of dates in the range
     date_list = []
     curr_date = start_date
     while curr_date <= effective_end_date:
         date_list.append(curr_date)
         curr_date = add_days(curr_date, 1)
 
-    # 8. Build rows in memory
     data = []
-    for emp_id in emp_names:
-        emp = employee_map.get(emp_id)
-        emp_doc = emp_details.get(emp_id)
-        if not emp or not emp_doc:
-            continue
-
+    for emp_doc in emp_list:
         doj = getdate(emp_doc.date_of_joining) if emp_doc.date_of_joining else None
         relieving = getdate(emp_doc.relieving_date) if emp_doc.relieving_date else None
-        hl = emp_doc.holiday_list or company_hl_map.get(emp_doc.company)
 
         for d in date_list:
-            # Skip if employee not yet joined
             if doj and doj > d:
                 continue
-            # Skip if employee relieved before date
             if relieving and relieving < d:
                 continue
-
-            # Skip if holiday/week-off in employee's mandatory holiday list
-            if hl and "optional" not in hl.lower() and (hl, d) in holiday_set:
+            if resolve_holiday(emp_doc.name, d):
                 continue
-
-            # Skip if employee checked in on this calendar day
-            if (emp_id, d) in checked_in_set:
+            if (emp_doc.name, d) in checked_in_set:
                 continue
-
-            day_status = att_status_map.get((emp_id, d), "No Attendance record")
 
             data.append({
-                "employee": emp_id,
-                "employee_name": emp.employee_name,
+                "employee": emp_doc.name,
+                "employee_name": emp_doc.employee_name,
                 "log_date": d,
-                "day_status": day_status,
-                "company": emp.company,
-                "department": emp.department,
-                "branch": emp.branch,
+                "day_status": att_status_map.get((emp_doc.name, d), "No Attendance record"),
+                "company": emp_doc.company,
+                "department": emp_doc.department,
+                "branch": emp_doc.branch,
             })
 
-    # Sort by Employee Name, then Date
     data.sort(key=lambda r: (r.get("employee_name") or "", r.get("log_date")))
-
     distinct_emps = {r["employee"] for r in data}
     start_str = format_date(start_date)
     end_str = format_date(effective_end_date)
@@ -427,5 +596,4 @@ def execute_not_checked_in(filters):
         msg_text += " Includes today - some employees may still check in."
 
     message = f"""<div style="font-size: 13px; font-weight: 500; color: #334155; padding: 10px 14px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; margin-bottom: 12px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">{msg_text}</div>"""
-
     return columns, data, message, None

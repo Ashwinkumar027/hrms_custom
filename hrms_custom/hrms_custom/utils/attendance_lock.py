@@ -14,7 +14,7 @@ from frappe import _
 from frappe.utils import getdate, now_datetime
 
 HR_ROLES = {"HR Manager", "HR User", "System Manager"}
-LOCK_HOUR = 11
+LOCK_HOUR = 13
 
 
 @contextmanager
@@ -77,77 +77,96 @@ def _has_hr_manager_role():
     return "HR Manager" in frappe.get_roles(frappe.session.user)
 
 
-def check_leave_application_lock(doc, method=None):
-    if _has_hr_manager_role():
+def _is_inserting(doc):
+    return bool(doc.is_new() or getattr(doc.flags, "in_insert", False))
+
+
+def _check_request_period_lock(doc, doctype_label, from_field, to_field, status_field, method=None):
+    if _has_hr_manager_role() or frappe.session.user == "Administrator":
         return
-    if getattr(doc, "status", None) in ("Rejected", "Cancelled"):
+
+    is_insert = _is_inserting(doc)
+    date_or_emp_changed = (
+        doc.has_value_changed("employee")
+        or doc.has_value_changed(from_field)
+        or doc.has_value_changed(to_field)
+    )
+    if not is_insert and getattr(doc, status_field, None) in ("Rejected", "Cancelled") and not date_or_emp_changed:
         return
-    if not (
-        doc.docstatus == 0
-        and (
-            doc.is_new()
-            or doc.has_value_changed("employee")
-            or doc.has_value_changed("from_date")
-            or doc.has_value_changed("to_date")
-        )
-    ):
+
+    if not (is_insert or date_or_emp_changed):
+        return
+
+    threshold = _get_lock_threshold()
+    if threshold is None:
+        return
+
+    raw_from = getattr(doc, from_field, None)
+    raw_to = getattr(doc, to_field, None) or raw_from
+    if not raw_from:
+        return
+    from_d = getdate(raw_from)
+    end_d = getdate(raw_to)
+    if end_d <= threshold or from_d <= threshold:
+        threshold_str = threshold.strftime("%d-%b-%Y")
+        if from_d == end_d:
+            msg = _(
+                "{0} for <b>{1}</b> cannot be submitted. "
+                "Dates on or before <b>{2}</b> are locked. "
+                "That payroll period is locked. Please contact HR."
+            ).format(doctype_label, from_d.strftime("%d-%b-%Y"), threshold_str)
+        else:
+            msg = _(
+                "{0} for <b>{1}</b> to <b>{2}</b> cannot be submitted. "
+                "Dates on or before <b>{3}</b> are locked. "
+                "That payroll period is locked. Please contact HR."
+            ).format(doctype_label, from_d.strftime("%d-%b-%Y"), end_d.strftime("%d-%b-%Y"), threshold_str)
+        frappe.throw(msg, title=_("Payroll Period Locked"))
+
+
+def _check_request_cancel_lock(doc, doctype_label, from_field, to_field):
+    if _has_hr_manager_role() or frappe.session.user == "Administrator":
         return
     threshold = _get_lock_threshold()
     if threshold is None:
         return
-    if getdate(doc.to_date) <= threshold or getdate(doc.from_date) <= threshold:
+    raw_from = getattr(doc, from_field, None)
+    raw_to = getattr(doc, to_field, None) or raw_from
+    if not raw_from:
+        return
+    from_d = getdate(raw_from)
+    end_d = getdate(raw_to)
+    if end_d <= threshold or from_d <= threshold:
         threshold_str = threshold.strftime("%d-%b-%Y")
-        if getdate(doc.from_date) == getdate(doc.to_date):
-            date_str = getdate(doc.from_date).strftime("%d-%b-%Y")
-            msg = _(
-                "Leave Application for <b>{0}</b> cannot be submitted. "
-                "Dates on or before <b>{1}</b> are locked. "
+        frappe.throw(
+            _(
+                "{0} covering <b>{1}</b> to <b>{2}</b> cannot be cancelled. "
+                "Dates on or before <b>{3}</b> are locked. "
                 "That payroll period is locked. Please contact HR."
-            ).format(date_str, threshold_str)
-        else:
-            from_str = getdate(doc.from_date).strftime("%d-%b-%Y")
-            to_str = getdate(doc.to_date).strftime("%d-%b-%Y")
-            msg = _(
-                "Leave Application for <b>{0}</b> to <b>{1}</b> cannot be submitted. "
-                "Dates on or before <b>{2}</b> are locked. "
-                "That payroll period is locked. Please contact HR."
-            ).format(from_str, to_str, threshold_str)
-        frappe.throw(msg, title=_("Payroll Period Locked"))
+            ).format(doctype_label, from_d.strftime("%d-%b-%Y"), end_d.strftime("%d-%b-%Y"), threshold_str),
+            title=_("Payroll Period Locked"),
+        )
+
+
+def check_leave_application_lock(doc, method=None):
+    _check_request_period_lock(doc, "Leave Application", "from_date", "to_date", "status", method=method)
+
+
+def check_compensatory_leave_request_lock(doc, method=None):
+    _check_request_period_lock(doc, "Compensatory Leave Request", "work_from_date", "work_end_date", "custom_status", method=method)
 
 
 def check_attendance_request_lock(doc, method=None):
-    if _has_hr_manager_role():
-        return
-    if getattr(doc, "workflow_state", None) in ("Rejected", "Cancelled"):
-        return
-    if not (
-        doc.docstatus == 0
-        and (
-            doc.is_new()
-            or doc.has_value_changed("employee")
-            or doc.has_value_changed("from_date")
-            or doc.has_value_changed("to_date")
-        )
-    ):
-        return
-    threshold = _get_lock_threshold()
-    if threshold is None:
-        return
-    if getdate(doc.to_date) <= threshold or getdate(doc.from_date) <= threshold:
-        threshold_str = threshold.strftime("%d-%b-%Y")
-        if getdate(doc.from_date) == getdate(doc.to_date):
-            date_str = getdate(doc.from_date).strftime("%d-%b-%Y")
-            msg = _(
-                "Attendance Request for <b>{0}</b> cannot be submitted. "
-                "Dates on or before <b>{1}</b> are locked. "
-                "That payroll period is locked. Please contact HR."
-            ).format(date_str, threshold_str)
-        else:
-            from_str = getdate(doc.from_date).strftime("%d-%b-%Y")
-            to_str = getdate(doc.to_date).strftime("%d-%b-%Y")
-            msg = _(
-                "Attendance Request for <b>{0}</b> to <b>{1}</b> cannot be submitted. "
-                "Dates on or before <b>{2}</b> are locked. "
-                "That payroll period is locked. Please contact HR."
-            ).format(from_str, to_str, threshold_str)
-        frappe.throw(msg, title=_("Payroll Period Locked"))
+    _check_request_period_lock(doc, "Attendance Request", "from_date", "to_date", "workflow_state", method=method)
+
+
+def check_leave_application_cancel_lock(doc, method=None):
+    _check_request_cancel_lock(doc, "Leave Application", "from_date", "to_date")
+
+
+def check_attendance_request_cancel_lock(doc, method=None):
+    _check_request_cancel_lock(doc, "Attendance Request", "from_date", "to_date")
+
+
+def check_compensatory_leave_request_cancel_lock(doc, method=None):
+    _check_request_cancel_lock(doc, "Compensatory Leave Request", "work_from_date", "work_end_date")

@@ -612,6 +612,9 @@ def probation_action(employee, action, expiry=None, token=None):
 
 @frappe.whitelist()
 def get_last_employee_id(company):
+    user = frappe.session.user
+    if user != "Administrator" and not (set(frappe.get_roles(user)) & {"HR Manager", "HR User", "System Manager"}):
+        frappe.throw("Not permitted", frappe.PermissionError)
     import re
     from collections import defaultdict
 
@@ -653,6 +656,9 @@ def get_last_employee_id(company):
 
 @frappe.whitelist()
 def get_employee_policies(employee):
+    from hrms_custom.api.attendance_report import is_authorized_attendance_viewer
+    if not is_authorized_attendance_viewer(employee):
+        frappe.throw("Not permitted to view policies for this employee.", frappe.PermissionError)
     company = frappe.db.get_value("Employee", employee, "company")
 
     if not company:
@@ -893,6 +899,9 @@ def get_form_fill_status(employee):
     """
     if not employee:
         return {}
+    from hrms_custom.api.attendance_report import is_authorized_attendance_viewer
+    if not is_authorized_attendance_viewer(employee):
+        frappe.throw("Not permitted to view onboarding status for this employee.", frappe.PermissionError)
 
     status = {}
     for label, cfg in ONBOARDING_WEB_FORMS.items():
@@ -925,6 +934,9 @@ def download_onboarding_documents(employee):
     """
     if not employee:
         frappe.throw("Employee is required.")
+    from hrms_custom.api.attendance_report import is_authorized_attendance_viewer
+    if not is_authorized_attendance_viewer(employee):
+        frappe.throw("Not permitted to download documents for this employee.", frappe.PermissionError)
 
     from pypdf import PdfWriter
     import io
@@ -1045,7 +1057,10 @@ def get_doctype_fields(doctype: str) -> list[dict]:
         from hrms_custom.api.attendance import get_allocated_reasons
         allocated = get_allocated_reasons(as_dict=True)
         for field in out:
-            if field.get("fieldname") == "reason":
+            if field.get("fieldname") in ("custom_from_time", "custom_to_time"):
+                # FormField.vue has no native 'Time' widget; expose as 'Data' so PWA renders an <input>
+                field["fieldtype"] = "Data"
+            elif field.get("fieldname") == "reason":
                 field["fieldtype"] = "Link"
                 field["options"] = "Attendance Reason"
                 if allocated:
@@ -1055,21 +1070,72 @@ def get_doctype_fields(doctype: str) -> list[dict]:
                     field["documentList"] = []
                     field["read_only"] = 1
                     field["error_message"] = frappe._("No attendance reasons allocated to you — contact HR")
-                break
 
     return out
 
 @frappe.whitelist()
 def get_all_employees() -> list[dict]:
     """
-    Returns public employee directory info (name, employee_name, designation,
-    department, company, reports_to, user_id, image, status) for all employees.
-    Overrides hrms.api.get_all_employees so that the PWA can resolve employee
-    avatars and names across team requests and leave applications without being
-    blocked by Desk Employee permission query conditions.
+    Returns scoped employee directory info for the PWA.
+    HR / System Managers see all employees; non-HR users see only self,
+    their direct/indirect reports_to downline, employees for whom they are
+    leave_approver, and their own direct manager/leave_approver (without user_id).
     """
-    return frappe.get_all(
+    user = frappe.session.user
+    if not user or user == "Guest":
+        frappe.throw("Authentication required", frappe.PermissionError)
+
+    roles = set(frappe.get_roles(user))
+    if user == "Administrator" or (roles & {"HR Manager", "HR User", "System Manager"}):
+        return frappe.get_all(
+            "Employee",
+            fields=[
+                "name",
+                "employee_name",
+                "designation",
+                "department",
+                "company",
+                "reports_to",
+                "user_id",
+                "image",
+                "status",
+            ],
+            limit=999999,
+            order_by="employee_name asc",
+        )
+
+    from hrms_custom.hrms_custom.report.consolidated_attendance_sheet.consolidated_attendance_sheet import (
+        _get_downward_chain,
+    )
+
+    allowed_names: set[str] = set()
+    self_rows = frappe.get_all(
         "Employee",
+        filters={"user_id": user, "status": "Active"},
+        fields=["name", "reports_to", "leave_approver"],
+        order_by="date_of_joining desc, creation desc",
+        limit=1,
+    )
+    if self_rows:
+        me = self_rows[0]
+        allowed_names.add(me.name)
+        allowed_names.update(_get_downward_chain(me.name))
+        if me.reports_to:
+            allowed_names.add(me.reports_to)
+        if me.leave_approver:
+            la_emp = frappe.db.get_value("Employee", {"user_id": me.leave_approver, "status": "Active"}, "name")
+            if la_emp:
+                allowed_names.add(la_emp)
+
+    approvee_names = frappe.get_all("Employee", filters={"leave_approver": user}, pluck="name")
+    allowed_names.update(approvee_names)
+
+    if not allowed_names:
+        return []
+
+    rows = frappe.get_all(
+        "Employee",
+        filters={"name": ["in", list(allowed_names)]},
         fields=[
             "name",
             "employee_name",
@@ -1077,11 +1143,12 @@ def get_all_employees() -> list[dict]:
             "department",
             "company",
             "reports_to",
-            "user_id",
             "image",
             "status",
         ],
-        limit=999999,
         order_by="employee_name asc",
     )
+    for r in rows:
+        r["user_id"] = None
+    return rows
 

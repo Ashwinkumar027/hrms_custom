@@ -1,3 +1,4 @@
+from unittest.mock import patch
 import frappe
 from frappe.tests.classes.integration_test_case import IntegrationTestCase
 from frappe.utils import add_days, getdate, nowdate
@@ -16,6 +17,16 @@ class TestAttendanceRequestCancel(IntegrationTestCase):
     @classmethod
     def setUpClass(cls):
         super().setUpClass()
+        _orig_get_single_value = frappe.db.get_single_value
+
+        def _no_geo(doctype, fieldname, *args, **kwargs):
+            if doctype == "HR Settings" and fieldname == "allow_geolocation_tracking":
+                return 0
+            return _orig_get_single_value(doctype, fieldname, *args, **kwargs)
+
+        cls._geo_patch = patch.object(frappe.db, "get_single_value", side_effect=_no_geo)
+        cls._geo_patch.start()
+        cls.addClassCleanup(cls._geo_patch.stop)
         cls._suite_start_time = frappe.utils.now_datetime()
         frappe.set_user("Administrator")
 
@@ -380,18 +391,20 @@ class TestAttendanceRequestCancel(IntegrationTestCase):
         return doc
 
     def _make_and_submit_ar(self, reason, from_date, to_date=None, ignore_validate=False):
-        ar = frappe.get_doc(
-            {
-                "doctype": "Attendance Request",
-                "employee": self.emp,
-                "company": TEST_COMPANY,
-                "shift": SHIFT_TYPE_NAME,
-                "reason": reason,
-                "from_date": from_date,
-                "to_date": to_date or from_date,
-                "explanation": f"Test {reason}",
-            }
-        )
+        data = {
+            "doctype": "Attendance Request",
+            "employee": self.emp,
+            "company": TEST_COMPANY,
+            "shift": SHIFT_TYPE_NAME,
+            "reason": reason,
+            "from_date": from_date,
+            "to_date": to_date or from_date,
+            "explanation": f"Test {reason}",
+        }
+        if reason in ("Regularization", "On Duty"):
+            data["custom_from_time"] = "09:00:00"
+            data["custom_to_time"] = "18:00:00"
+        ar = frappe.get_doc(data)
         if ignore_validate:
             ar.flags.ignore_validate = True
         ar.insert(ignore_permissions=True)

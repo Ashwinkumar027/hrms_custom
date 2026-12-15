@@ -103,14 +103,52 @@ def apply():
 			def custom_mas_execute(filters=None):
 				filters = frappe._dict(filters or {})
 				roles = frappe.get_roles()
-				if not any(r in roles for r in ("HR Manager", "HR User", "System Manager", "Administrator")):
-					employee = frappe.db.get_value("Employee", {"user_id": frappe.session.user}, "name")
-					if employee:
-						filters.employee = employee
+				if frappe.session.user != "Administrator" and not any(
+					r in roles for r in ("HR Manager", "HR User", "System Manager")
+				):
+					emp_rows = frappe.get_all(
+						"Employee",
+						filters={"user_id": frappe.session.user, "status": "Active"},
+						pluck="name",
+						order_by="date_of_joining desc, creation desc",
+						limit=1,
+					)
+					if not emp_rows:
+						frappe.throw("No active Employee record found for current user.", frappe.PermissionError)
+					filters.employee = emp_rows[0]
 				return mas_module._original_execute(filters)
 
 			mas_module.execute = custom_mas_execute
 	except Exception as e:
 		frappe.log_error(str(e), "monkey_patches.apply (monthly_attendance_sheet)")
+
+	# Wrap process_auto_attendance_for_all_shifts so one failing shift never aborts remaining shifts
+	try:
+		import hrms.hr.doctype.shift_type.shift_type as st_module
+		if not hasattr(st_module, "_original_process_auto_attendance_for_all_shifts"):
+			st_module._original_process_auto_attendance_for_all_shifts = (
+				st_module.process_auto_attendance_for_all_shifts
+			)
+
+			def safe_process_auto_attendance_for_all_shifts():
+				shift_list = frappe.get_all(
+					"Shift Type", filters={"enable_auto_attendance": "1"}, pluck="name"
+				)
+				for shift in shift_list:
+					try:
+						doc = frappe.get_cached_doc("Shift Type", shift)
+						doc.process_auto_attendance()
+					except Exception:
+						frappe.db.rollback()
+						frappe.log_error(
+							title=f"Auto Attendance failed for Shift Type: {shift}",
+							message=frappe.get_traceback(),
+						)
+
+			st_module.process_auto_attendance_for_all_shifts = (
+				safe_process_auto_attendance_for_all_shifts
+			)
+	except Exception as e:
+		frappe.log_error(str(e), "monkey_patches.apply (process_auto_attendance_for_all_shifts)")
 
 	_applied = True

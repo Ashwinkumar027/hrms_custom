@@ -368,21 +368,21 @@ class TestPayrollLock(IntegrationTestCase):
     # Pure unit tests for boundary times
     # -------------------------------------------------------------------------
     def test_lock_threshold_boundary_times(self):
-        """Boundary test: 26th before 11:00 AM locks previous month, at 11:00 AM locks current month."""
+        """Boundary test: 26th before 1:00 PM locks previous month, at 1:00 PM locks current month."""
         with patch("hrms_custom.hrms_custom.utils.attendance_lock.now_datetime",
-                   return_value=datetime.datetime(2026, 10, 26, 10, 59, 59)):
+                   return_value=datetime.datetime(2026, 10, 26, 12, 59, 59)):
             self.assertEqual(_get_lock_threshold(), datetime.date(2026, 9, 25))
 
         with patch("hrms_custom.hrms_custom.utils.attendance_lock.now_datetime",
-                   return_value=datetime.datetime(2026, 10, 26, 11, 0, 0)):
+                   return_value=datetime.datetime(2026, 10, 26, 13, 0, 0)):
             self.assertEqual(_get_lock_threshold(), datetime.date(2026, 10, 25))
 
         with patch("hrms_custom.hrms_custom.utils.attendance_lock.now_datetime",
-                   return_value=datetime.datetime(2026, 1, 26, 10, 59, 59)):
+                   return_value=datetime.datetime(2026, 1, 26, 12, 59, 59)):
             self.assertEqual(_get_lock_threshold(), datetime.date(2025, 12, 25))
 
         with patch("hrms_custom.hrms_custom.utils.attendance_lock.now_datetime",
-                   return_value=datetime.datetime(2026, 1, 26, 11, 0, 0)):
+                   return_value=datetime.datetime(2026, 1, 26, 13, 0, 0)):
             self.assertEqual(_get_lock_threshold(), datetime.date(2026, 1, 25))
 
     # -------------------------------------------------------------------------
@@ -835,6 +835,8 @@ class TestPayrollLock(IntegrationTestCase):
                 "from_date": "2026-10-08",
                 "to_date": "2026-10-08",
                 "reason": "Regularization",
+                "custom_from_time": "09:00:00",
+                "custom_to_time": "18:00:00",
                 "company": TEST_COMPANY,
             })
             ar.insert(ignore_permissions=True)

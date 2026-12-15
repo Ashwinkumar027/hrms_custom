@@ -1,3 +1,4 @@
+import re
 import frappe
 from hrms.www.hrms import get_context as stock_get_context
 
@@ -18,6 +19,160 @@ ion-tab-button[href*="expense-claims"],
     .sm\\:w-96 {
         margin-left: auto !important;
         margin-right: auto !important;
+    }
+}
+
+/* Mobile PWA Canvas & Color Polish: uniform cool slate canvas so white cards pop with zero colorless dead gaps */
+html, body, #app, ion-app, ion-router-outlet, .ion-page, ion-content {
+    --background: #f1f5f9 !important;
+    background-color: #f1f5f9 !important;
+}
+
+ion-content .bg-gray-50,
+ion-content .bg-gray-100 {
+    background-color: #f1f5f9 !important;
+}
+
+ion-header, ion-toolbar, ion-tab-bar {
+    --background: #ffffff !important;
+    background-color: #ffffff !important;
+    border-color: #e2e8f0 !important;
+}
+
+ion-content .bg-white.rounded,
+ion-content .bg-white.rounded-lg,
+ion-content .bg-white.rounded-md,
+ion-content .bg-white.shadow,
+ion-content .bg-white.shadow-sm {
+    border: 1px solid #e2e8f0 !important;
+    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+}
+
+/* Tighten oversized dead vertical gaps between PWA sections */
+ion-content .gap-8,
+ion-content .gap-10 {
+    gap: 16px !important;
+}
+ion-content .py-6,
+ion-content .py-8 {
+    padding-top: 14px !important;
+    padding-bottom: 14px !important;
+}
+
+/* Mobile PWA Polish: hidden coarse-pointer scrollbars, dialogs, shimmer, micro-interactions, salary blur */
+@media (pointer: coarse) {
+    ::-webkit-scrollbar { display: none; width: 0; height: 0; }
+    * { scrollbar-width: none; }
+}
+
+ion-modal::part(content) {
+    border-radius: 18px 18px 0 0;
+}
+
+ion-modal .rounded.border-4.overflow-hidden {
+    width: 100% !important;
+    height: 200px !important;
+}
+
+ion-modal iframe {
+    width: 100% !important;
+    min-width: 100% !important;
+    height: 200px !important;
+    border: 0 !important;
+    display: block !important;
+}
+
+.toaster, [data-sonner-toaster] {
+    bottom: 76px !important;
+}
+
+.aion-ql-icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 9px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+.aion-ql-blue { background: #eff6ff; color: #2563eb; }
+.aion-ql-emerald { background: #ecfdf5; color: #059669; }
+.aion-ql-indigo { background: #eef2ff; color: #4f46e5; }
+.aion-ql-amber { background: #fffbeb; color: #d97706; }
+.aion-ql-slate { background: #f1f5f9; color: #475569; }
+
+.aion-select {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 28px !important;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2364748b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 8px center;
+    background-size: 14px 14px;
+}
+
+.aion-tap { transition: transform 0.12s ease; }
+.aion-tap:active { transform: scale(0.985); }
+
+.aion-salary-blur {
+    filter: blur(5px) !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+}
+
+dialog.aion-dialog,
+dialog.aion-dialog:focus,
+dialog.aion-dialog:focus-visible {
+    outline: none !important;
+}
+
+dialog.aion-dialog::backdrop {
+    background: rgba(15, 23, 42, 0.45);
+}
+
+dialog.aion-dialog[open] {
+    overscroll-behavior: contain;
+    animation: aion-sheet-up 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.aion-skeleton {
+    background: linear-gradient(90deg, #f1f5f9 25%, #e2e8f0 50%, #f1f5f9 75%);
+    background-size: 200% 100%;
+    animation: aion-shimmer 1.2s infinite;
+}
+
+.aion-spin {
+    animation: aion-rotate 0.8s linear infinite;
+}
+
+.aion-live-dot {
+    animation: aion-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes aion-sheet-up {
+    from { opacity: 0; transform: translateY(14px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes aion-shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+}
+
+@keyframes aion-rotate {
+    from { transform: rotate(0deg); }
+    to { transform: rotate(360deg); }
+}
+
+@keyframes aion-pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    dialog.aion-dialog[open], .aion-skeleton, .aion-spin, .aion-live-dot, .aion-tap {
+        animation: none !important;
+        transition: none !important;
     }
 }
 </style>
@@ -94,6 +249,9 @@ GATE_JS = """
 	// the literal "Locating...") falls into "locating".
 	function findGeoState() {
 		var spans = findCoordSpans();
+		if (!spans || spans.length === 0) {
+			return "no_geo";
+		}
 		for (var i = 0; i < spans.length; i++) {
 			var text = spans[i].textContent || "";
 			if (text.indexOf("Latitude") !== -1) {
@@ -125,6 +283,13 @@ GATE_JS = """
 		var buttons = findConfirmButtons();
 		for (var j = 0; j < buttons.length; j++) {
 			var btn = buttons[j];
+			if (
+				btn.hasAttribute("data-gate-submitting") ||
+				btn.getAttribute("aria-busy") === "true" ||
+				btn.querySelector("svg.animate-spin, .animate-spin")
+			) {
+				continue;
+			}
 			var labelNode = findLabelNode(btn);
 
 			// findLabelNode() falls back to the button itself when it can't
@@ -136,20 +301,19 @@ GATE_JS = """
 				continue;
 			}
 
-			if (!btn.hasAttribute(ORIGINAL_LABEL_ATTR)) {
-				// Only capture once the real label is visible. A pass that
-				// lands before Vue has populated the text would otherwise
-				// permanently store "" and later restore a blank button.
-				var seen = labelNode.textContent || "";
-				if (seen.indexOf("Confirm Check") !== -1) {
+			var seen = labelNode.textContent || "";
+			if (seen.indexOf("Confirm Check") !== -1) {
+				if (btn.getAttribute(ORIGINAL_LABEL_ATTR) !== seen) {
 					btn.setAttribute(ORIGINAL_LABEL_ATTR, seen);
-				} else {
-					continue;
 				}
+			} else if (!btn.hasAttribute(ORIGINAL_LABEL_ATTR)) {
+				continue;
 			}
 			var original = btn.getAttribute(ORIGINAL_LABEL_ATTR);
 
-			if (state === "resolved") {
+			if (state === "no_geo") {
+				if (labelNode.textContent !== original) labelNode.textContent = original;
+			} else if (state === "resolved") {
 				if (btn.disabled) btn.disabled = false;
 				if (labelNode.textContent !== original) labelNode.textContent = original;
 			} else if (state === "error") {
@@ -262,6 +426,14 @@ ERROR_TOAST_JS = """
 			}
 			return messages.length ? messages.join(" ") : null;
 		} catch (e) {}
+		try {
+			var errData = JSON.parse(bodyText);
+			if (errData && errData.exception) {
+				var exc = String(errData.exception);
+				var colonIdx = exc.indexOf(": ");
+				return stripHtml(colonIdx !== -1 ? exc.slice(colonIdx + 2) : exc);
+			}
+		} catch (e2) {}
 		return null;
 	}
 
@@ -287,11 +459,91 @@ ERROR_TOAST_JS = """
 		true
 	);
 
+	function getOpenIonModalTarget() {
+		return (
+			document.querySelector("ion-modal.show-modal .ion-page") ||
+			document.querySelector("ion-modal.show-modal")
+		);
+	}
+
+	function hasVisibleFrappeToast(msg) {
+		if (getOpenIonModalTarget()) return false;
+		var toastRoot = document.getElementById("frappeui-toast-root");
+		if (!toastRoot) return false;
+		var items = toastRoot.querySelectorAll(".pointer-events-auto");
+		for (var i = 0; i < items.length; i++) {
+			if ((items[i].textContent || "").indexOf(msg) !== -1) return true;
+		}
+		return false;
+	}
+
+	function showFallbackErrorToast(msg) {
+		if (!msg) return;
+		if (hasVisibleFrappeToast(msg)) return;
+		var modalTarget = getOpenIonModalTarget();
+		var container = null;
+		if (modalTarget) {
+			container = modalTarget.querySelector(".hrms-custom-modal-error-root");
+			if (!container) {
+				container = document.createElement("div");
+				container.className = "hrms-custom-modal-error-root";
+				container.style.cssText = "position:absolute;top:24px;left:16px;right:16px;z-index:999999;pointer-events:none;display:flex;flex-direction:column;gap:8px;";
+				modalTarget.insertBefore(container, modalTarget.firstChild);
+			}
+		} else {
+			container = document.getElementById("hrms-custom-error-toast-root");
+			if (!container) {
+				container = document.createElement("div");
+				container.id = "hrms-custom-error-toast-root";
+				container.style.cssText = "position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:999999;max-width:92vw;width:380px;pointer-events:none;display:flex;flex-direction:column;gap:8px;";
+				document.body.appendChild(container);
+			}
+		}
+		// Dedupe if identical toast is already visible
+		var existing = container.querySelectorAll("[data-toast-msg]");
+		for (var i = 0; i < existing.length; i++) {
+			if (existing[i].getAttribute("data-toast-msg") === msg) return;
+		}
+		var box = document.createElement("div");
+		box.setAttribute("role", "alert");
+		box.setAttribute("data-toast-msg", msg);
+		box.style.cssText = "pointer-events:auto;background:#FEF2F2;border:1px solid #FECACA;color:#991B1B;border-radius:10px;padding:12px 14px;font-size:13px;line-height:1.4;box-shadow:0 4px 12px rgba(0,0,0,0.12);display:flex;align-items:flex-start;justify-content:space-between;gap:10px;";
+		var textEl = document.createElement("span");
+		textEl.textContent = msg;
+		var closeBtn = document.createElement("button");
+		closeBtn.type = "button";
+		closeBtn.textContent = "\u00d7";
+		closeBtn.setAttribute("aria-label", "Close");
+		closeBtn.style.cssText = "background:none;border:none;color:#991B1B;font-size:16px;line-height:1;cursor:pointer;padding:0 2px;flex-shrink:0;";
+		closeBtn.onclick = function () {
+			if (box.parentNode) box.parentNode.removeChild(box);
+		};
+		box.appendChild(textEl);
+		box.appendChild(closeBtn);
+		container.appendChild(box);
+		setTimeout(function () {
+			if (box.parentNode) box.parentNode.removeChild(box);
+		}, 15000);
+	}
+
+	function isMutatingFetch(input, init) {
+		var method = (init && init.method ? String(init.method) : "GET").toUpperCase();
+		if (method !== "POST" && method !== "PUT" && method !== "DELETE") return false;
+		var url = typeof input === "string" ? input : (input && input.url) || "";
+		if (url.indexOf("get_pwa_sync_stamp") !== -1 || url.indexOf("get_") !== -1) {
+			if (url.indexOf("save") === -1 && url.indexOf("submit") === -1 && url.indexOf("cancel") === -1 && url.indexOf("workflow") === -1) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	var originalFetch = window.fetch;
-	window.fetch = function () {
+	window.fetch = function (input, init) {
+		var isMutating = isMutatingFetch(input, init);
 		return originalFetch.apply(this, arguments).then(
 			function (response) {
-				isRequestInFlight = false;
+				if (isMutating) isRequestInFlight = false;
 				if (!response.ok) {
 					// Read a clone so the app's own response.text()/.json()
 					// further down the chain still sees an unconsumed body.
@@ -299,8 +551,14 @@ ERROR_TOAST_JS = """
 						.clone()
 						.text()
 						.then(function (text) {
-							lastServerMessage = extractServerMessage(text);
+							var msg = extractServerMessage(text);
+							lastServerMessage = msg;
 							lastServerMessageAt = Date.now();
+							if (msg) {
+								setTimeout(function () {
+									showFallbackErrorToast(msg);
+								}, 250);
+							}
 							return response;
 						})
 						.catch(function () {
@@ -308,10 +566,13 @@ ERROR_TOAST_JS = """
 							return response;
 						});
 				}
+				if (isMutating) {
+					lastServerMessage = null;
+				}
 				return response;
 			},
 			function (err) {
-				isRequestInFlight = false;
+				if (isMutating) isRequestInFlight = false;
 				lastServerMessage = null;
 				throw err;
 			}
@@ -321,6 +582,7 @@ ERROR_TOAST_JS = """
 	function scanForGenericToasts() {
 		var toastRoot = document.getElementById("frappeui-toast-root");
 		if (!toastRoot) return;
+		toastRoot.style.zIndex = "999999";
 
 		var toastWrappers = toastRoot.querySelectorAll(".pointer-events-auto");
 		var hasActiveAccurateError = false;
@@ -334,21 +596,19 @@ ERROR_TOAST_JS = """
 
 				if (isGenericToast(text)) {
 					if (hasActiveAccurateError) {
-						// Only one accurate error message should be shown: remove duplicate/generic toasts
-						wrapper.remove();
+						// Only one accurate error message should be shown: hide duplicate/generic toasts without mutating Vue DOM tree
+						wrapper.style.display = "none";
 						break;
 					} else if (lastServerMessage && Date.now() - lastServerMessageAt < MESSAGE_TTL_MS) {
 						p.textContent = lastServerMessage;
 						hasActiveAccurateError = true;
 					} else {
-						// If generic and no server message or already handled, remove generic clutter
-						wrapper.remove();
+						wrapper.style.display = "none";
 						break;
 					}
 				} else if (lastServerMessage && text === lastServerMessage.trim()) {
 					if (hasActiveAccurateError) {
-						// Remove duplicate toast showing the same message
-						wrapper.remove();
+						wrapper.style.display = "none";
 						break;
 					}
 					hasActiveAccurateError = true;
@@ -368,6 +628,21 @@ ERROR_TOAST_JS = """
 
 	var observer = new MutationObserver(scheduleScan);
 	observer.observe(document.body, { subtree: true, childList: true });
+
+	window.addEventListener("unhandledrejection", function (ev) {
+		var reason = ev && ev.reason;
+		var msg = null;
+		if (reason && reason.messages && reason.messages.length) {
+			msg = stripHtml(reason.messages.join(" "));
+		} else if (lastServerMessage && Date.now() - lastServerMessageAt < MESSAGE_TTL_MS) {
+			msg = lastServerMessage;
+		}
+		if (msg) {
+			setTimeout(function () {
+				showFallbackErrorToast(msg);
+			}, 100);
+		}
+	});
 })();
 </script>
 """
@@ -418,6 +693,17 @@ LEAVE_APPROVAL_GATE_JS = """
 	var currentDoc = { doctype: null, docname: null };
 	var leaveApproverByName = {};
 	var pendingApproverFetch = {};
+	var lastSessionUser = getSessionUser();
+
+	function resetCachesIfUserChanged() {
+		var u = getSessionUser();
+		if (u !== lastSessionUser) {
+			lastSessionUser = u;
+			currentDoc = { doctype: null, docname: null };
+			leaveApproverByName = {};
+			pendingApproverFetch = {};
+		}
+	}
 
 	function parseJsonBody(init) {
 		try {
@@ -463,9 +749,13 @@ LEAVE_APPROVAL_GATE_JS = """
 		if (pendingApproverFetch[docname]) return;
 		pendingApproverFetch[docname] = true;
 
+		var csrfToken = window.csrf_token || (window.frappe && window.frappe.csrf_token) || "";
 		originalFetch("/api/method/frappe.client.get_value", {
 			method: "POST",
-			headers: { "Content-Type": "application/json; charset=utf-8" },
+			headers: {
+				"Content-Type": "application/json; charset=utf-8",
+				"X-Frappe-CSRF-Token": csrfToken,
+			},
 			body: JSON.stringify({
 				doctype: "Leave Application",
 				fieldname: "leave_approver",
@@ -488,6 +778,7 @@ LEAVE_APPROVAL_GATE_JS = """
 	function findApprovalButtonsContainer() {
 		var buttons = document.querySelectorAll("button");
 		for (var i = 0; i < buttons.length; i++) {
+			if (buttons[i].closest && (buttons[i].closest("[data-pwa-team-requests]") || buttons[i].closest("#comp-leave-detail-modal-container"))) continue;
 			var text = (buttons[i].textContent || "").trim();
 			if (text === "Approve") return buttons[i].parentElement;
 		}
@@ -495,6 +786,7 @@ LEAVE_APPROVAL_GATE_JS = """
 	}
 
 	function applyApprovalGate() {
+		resetCachesIfUserChanged();
 		if (currentDoc.doctype !== "Leave Application" || !currentDoc.docname) return;
 
 		var container = findApprovalButtonsContainer();
@@ -585,6 +877,19 @@ ATTENDANCE_APPROVAL_GATE_JS = """
 	var employeeCodeByName = {};
 	var employeeUserByCode = {};
 	var pendingEmployeeUserFetch = {};
+	var lastAttSessionUser = getSessionUser();
+
+	function resetAttCachesIfUserChanged() {
+		var u = getSessionUser();
+		if (u !== lastAttSessionUser) {
+			lastAttSessionUser = u;
+			currentDoc = { doctype: null, docname: null };
+			submitPermissionByName = {};
+			employeeCodeByName = {};
+			employeeUserByCode = {};
+			pendingEmployeeUserFetch = {};
+		}
+	}
 
 	function parseJsonBody(init) {
 		try {
@@ -650,9 +955,13 @@ ATTENDANCE_APPROVAL_GATE_JS = """
 		if (pendingEmployeeUserFetch[employeeCode]) return;
 		pendingEmployeeUserFetch[employeeCode] = true;
 
+		var csrfToken = window.csrf_token || (window.frappe && window.frappe.csrf_token) || "";
 		originalFetch("/api/method/frappe.client.get_value", {
 			method: "POST",
-			headers: { "Content-Type": "application/json; charset=utf-8" },
+			headers: {
+				"Content-Type": "application/json; charset=utf-8",
+				"X-Frappe-CSRF-Token": csrfToken,
+			},
 			body: JSON.stringify({
 				doctype: "Employee",
 				fieldname: "user_id",
@@ -672,9 +981,41 @@ ATTENDANCE_APPROVAL_GATE_JS = """
 			});
 	}
 
+	function fetchEmployeeCodeIfNeeded(docname) {
+		if (docname in employeeCodeByName) return;
+		if (pendingEmployeeUserFetch["req:" + docname]) return;
+		pendingEmployeeUserFetch["req:" + docname] = true;
+
+		var csrfToken2 = window.csrf_token || (window.frappe && window.frappe.csrf_token) || "";
+		originalFetch("/api/method/frappe.client.get_value", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json; charset=utf-8",
+				"X-Frappe-CSRF-Token": csrfToken2,
+			},
+			body: JSON.stringify({
+				doctype: "Attendance Request",
+				fieldname: "employee",
+				filters: docname,
+			}),
+		})
+			.then(function (r) {
+				return r.json();
+			})
+			.then(function (data) {
+				var value = data && data.message && data.message.employee;
+				employeeCodeByName[docname] = value || "";
+				scheduleScan();
+			})
+			.catch(function () {
+				delete pendingEmployeeUserFetch["req:" + docname];
+			});
+	}
+
 	function findApprovalButtonsContainer() {
 		var buttons = document.querySelectorAll("button");
 		for (var i = 0; i < buttons.length; i++) {
+			if (buttons[i].closest && (buttons[i].closest("[data-pwa-team-requests]") || buttons[i].closest("#comp-leave-detail-modal-container"))) continue;
 			var text = (buttons[i].textContent || "").trim();
 			if (text === "Approve") return buttons[i].parentElement;
 		}
@@ -682,27 +1023,41 @@ ATTENDANCE_APPROVAL_GATE_JS = """
 	}
 
 	function applyApprovalGate() {
-		if (currentDoc.doctype !== "Attendance Request" || !currentDoc.docname) return;
-
+		resetAttCachesIfUserChanged();
 		var container = findApprovalButtonsContainer();
 		if (!container) return;
+
+		if (currentDoc.doctype !== "Attendance Request" || !currentDoc.docname) {
+			if (currentDoc.doctype && currentDoc.doctype !== "Leave Application") {
+				container.style.display = "";
+			}
+			return;
+		}
 
 		var docname = currentDoc.docname;
 
 		var submitAllowed = submitPermissionByName[docname];
-		if (submitAllowed === undefined) return; // not yet known -- fail open
+		if (submitAllowed === undefined) {
+			container.style.display = "";
+			return;
+		}
 		if (!submitAllowed) {
 			container.style.display = "none";
 			return;
 		}
 
 		var employeeCode = employeeCodeByName[docname];
-		if (employeeCode === undefined) return; // not yet known -- fail open
+		if (employeeCode === undefined) {
+			fetchEmployeeCodeIfNeeded(docname);
+			container.style.display = "";
+			return;
+		}
 
 		var employeeUser = employeeUserByCode[employeeCode];
 		if (employeeUser === undefined) {
 			fetchEmployeeUserIfNeeded(employeeCode);
-			return; // fail open while resolving
+			container.style.display = "";
+			return;
 		}
 
 		var sessionUser = getSessionUser();
@@ -782,25 +1137,43 @@ CANCEL_PENDING_LEAVE_JS = r"""
 
 	var isApplicantByName = {};
 	var pendingApplicantFetch = {};
+	var lastCancelSessionUser = getSessionUser();
+
+	function resetCancelCachesIfUserChanged() {
+		var u = getSessionUser();
+		if (u !== lastCancelSessionUser) {
+			lastCancelSessionUser = u;
+			isApplicantByName = {};
+			pendingApplicantFetch = {};
+		}
+	}
 
 	function fetchApplicantStatusIfNeeded(docname) {
 		if (docname in isApplicantByName) return;
 		if (pendingApplicantFetch[docname]) return;
 		pendingApplicantFetch[docname] = true;
 
+		var csrfToken = window.csrf_token || (window.frappe && window.frappe.csrf_token) || "";
 		fetch("/api/method/hrms_custom.api.leave_application.get_doc_permissions", {
 			method: "POST",
-			headers: { "Content-Type": "application/json; charset=utf-8" },
+			headers: {
+				"Content-Type": "application/json; charset=utf-8",
+				"X-Frappe-CSRF-Token": csrfToken,
+			},
 			body: JSON.stringify({ doctype: "Leave Application", docname: docname }),
 		})
-			.then(function (r) { return r.json(); })
+			.then(function (r) {
+				if (!r.ok) throw new Error("HTTP " + r.status);
+				return r.json();
+			})
 			.then(function (data) {
 				if (data && data.message) {
 					isApplicantByName[docname] = Boolean(data.message.is_applicant);
 					scheduleScan();
 				}
 			})
-			.catch(function () {
+			.catch(function () {})
+			.finally(function () {
 				delete pendingApplicantFetch[docname];
 			});
 	}
@@ -884,7 +1257,7 @@ CANCEL_PENDING_LEAVE_JS = r"""
 					modal.dismiss();
 				}
 
-				if (window.location.pathname.indexOf("/hrms/leave/") !== -1) {
+				if (window.location.pathname.indexOf("/hrms/leave-applications/") !== -1 || window.location.pathname.indexOf("/hrms/leave/") !== -1) {
 					window.history.back();
 				}
 
@@ -920,6 +1293,7 @@ CANCEL_PENDING_LEAVE_JS = r"""
 	}
 
 	function applyCancelButtons() {
+		resetCancelCachesIfUserChanged();
 		// 1. RequestActionSheet modal
 		var sheet = findLeaveSheet();
 		if (sheet) {
@@ -1001,9 +1375,10 @@ CANCEL_PENDING_LEAVE_JS = r"""
 			}
 		}
 
-		// 2. FormView detail view (/hrms/leave/<name>)
-		if (window.location.pathname.indexOf("/hrms/leave/") !== -1 && window.location.pathname.indexOf("/hrms/leave/new") === -1) {
-			var m = window.location.pathname.match(/\/hrms\/leave\/([^\/?#]+)/);
+		// 2. FormView detail view (/hrms/leave-applications/<name> or /hrms/leave/<name>)
+		var p = window.location.pathname;
+		if ((p.indexOf("/hrms/leave-applications/") !== -1 || p.indexOf("/hrms/leave/") !== -1) && p.indexOf("/new") === -1) {
+			var m = p.match(/\/hrms\/leave(?:-applications)?\/([^\/?#]+)/);
 			if (m && m[1]) {
 				var formDocname = decodeURIComponent(m[1]);
 				if (!(formDocname in isApplicantByName)) {
@@ -1054,7 +1429,7 @@ CANCEL_PENDING_LEAVE_JS = r"""
 OPTIONAL_LEAVE_PWA_JS = r"""
 <script>
 (function () {
-	var optionalLeaveTypes = JSON.parse('{{ optional_leave_types_json }}');
+	var optionalLeaveTypes = {{ optional_leave_types_json }};
 
 	function findHalfDayContainer() {
 		var elements = document.querySelectorAll("span, label, div");
@@ -1082,7 +1457,8 @@ OPTIONAL_LEAVE_PWA_JS = r"""
 	}
 
 	function handleOptionalLeaveForm() {
-		if (window.location.pathname.indexOf("/hrms/leave/") === -1) return;
+		var p = window.location.pathname;
+		if (p.indexOf("/hrms/leave-applications/") === -1 && p.indexOf("/hrms/leave/") === -1) return;
 
 		var selectedType = getLeaveTypeInputValue();
 		var halfDayEl = findHalfDayContainer();
@@ -1117,12 +1493,224 @@ OPTIONAL_LEAVE_PWA_JS = r"""
 </script>
 """
 
+ATTENDANCE_CHECKINS_PWA_JS = """
+<script>
+(function () {
+	var punchesByKey = {};
+	var pendingByKey = {};
+	var activeReq = null;
+
+	function parseJsonBody(init) {
+		try {
+			return init && init.body ? JSON.parse(init.body) : null;
+		} catch (e) {
+			return null;
+		}
+	}
+
+	var originalFetch = window.fetch;
+	window.fetch = function (input, init) {
+		var url = typeof input === "string" ? input : (input && input.url) || "";
+		return originalFetch.apply(this, arguments).then(function (response) {
+			if (response.ok && url === "/api/method/frappe.client.get") {
+				response
+					.clone()
+					.json()
+					.then(function (data) {
+						var doc = data && data.message;
+						if (doc && doc.doctype === "Attendance Request" && doc.employee && doc.from_date) {
+							activeReq = {
+								name: doc.name,
+								employee: doc.employee,
+								reason: doc.reason || "",
+								from_date: doc.from_date,
+								to_date: doc.to_date || doc.from_date,
+								from_time: doc.custom_from_time || "",
+								to_time: doc.custom_to_time || "",
+								perm_from_time: doc.custom_permission_from_time || "",
+								perm_to_time: doc.custom_permission_to_time || "",
+							};
+							fetchPunchesIfNeeded(activeReq);
+							scheduleRender();
+						}
+					})
+					.catch(function () {});
+			}
+			return response;
+		});
+	};
+
+	function getKey(req) {
+		return req.employee + "|" + req.from_date + "|" + req.to_date;
+	}
+
+	function fetchPunchesIfNeeded(req) {
+		var key = getKey(req);
+		if (key in punchesByKey || pendingByKey[key]) return;
+		pendingByKey[key] = true;
+
+		var csrfToken = window.csrf_token || (window.frappe && window.frappe.csrf_token) || "";
+		originalFetch("/api/method/hrms_custom.overrides.attendance_request.get_attendance_request_checkins", {
+			method: "POST",
+			headers: {
+				"Content-Type": "application/json; charset=utf-8",
+				"X-Frappe-CSRF-Token": csrfToken,
+			},
+			body: JSON.stringify({
+				employee: req.employee,
+				from_date: req.from_date,
+				to_date: req.to_date,
+			}),
+		})
+			.then(function (r) {
+				return r.json();
+			})
+			.then(function (data) {
+				punchesByKey[key] = (data && data.message) || [];
+				scheduleRender();
+			})
+			.catch(function () {
+				delete pendingByKey[key];
+			});
+	}
+
+	function fmtTime12h(raw) {
+		if (!raw) return "";
+		var s = String(raw).trim();
+		var timePart = s.indexOf(" ") !== -1 ? s.split(" ")[1] : s;
+		var parts = timePart.split(":");
+		if (parts.length < 2) return s;
+		var h = parseInt(parts[0], 10);
+		var m = parts[1];
+		if (isNaN(h)) return s;
+		var ampm = h >= 12 ? "PM" : "AM";
+		var h12 = h % 12;
+		if (h12 === 0) h12 = 12;
+		return (h12 < 10 ? "0" + h12 : String(h12)) + ":" + m + " " + ampm;
+	}
+
+	function resolveAppliedTime(req) {
+		if (!req) return "";
+		var reason = req.reason || "";
+		if (reason === "Work From Home" || reason === "WFH") return "";
+		if (req.from_time && req.to_time) {
+			return fmtTime12h(req.from_time) + " – " + fmtTime12h(req.to_time);
+		}
+		if (req.perm_from_time && req.perm_to_time) {
+			return fmtTime12h(req.perm_from_time) + " – " + fmtTime12h(req.perm_to_time);
+		}
+		return "";
+	}
+
+	function escapeHtml(str) {
+		var div = document.createElement("div");
+		div.textContent = str || "";
+		return div.innerHTML;
+	}
+
+	function renderPunchesBanner() {
+		if (!activeReq) return;
+		var key = getKey(activeReq);
+		if (!(key in punchesByKey)) return;
+
+		var isArqPage = window.location.pathname.indexOf("/hrms/attendance-request") !== -1;
+		var sheet = document.querySelector("ion-modal .ion-page, .ion-page");
+		var targetParent = null;
+		if (isArqPage) {
+			targetParent = document.querySelector("ion-content form, ion-content .p-4");
+		} else {
+			var modal = document.querySelector("ion-modal");
+			if (modal && modal.textContent && modal.textContent.indexOf(activeReq.name) !== -1) {
+				targetParent = modal.querySelector(".overflow-y-auto, .p-4, .flex-col");
+			}
+		}
+		if (!targetParent) return;
+
+		var fullKey = key + "|" + activeReq.name + "|" + (activeReq.from_time || "") + "|" + (activeReq.perm_from_time || "");
+		var existing = targetParent.querySelector("#aionion-arq-punches");
+		if (existing && existing.getAttribute("data-key") === fullKey) return;
+		if (existing) existing.remove();
+
+		var punches = punchesByKey[key];
+		var box = document.createElement("div");
+		box.id = "aionion-arq-punches";
+		box.setAttribute("data-key", fullKey);
+		box.style.cssText = "margin:8px 0;padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12px;color:#1e293b;";
+
+		var html = [];
+		if (!punches.length) {
+			html.push("<div><strong>Recorded Punches (" + escapeHtml(activeReq.from_date) + "):</strong> None</div>");
+		} else {
+			var items = punches
+				.map(function (p) {
+					var t = fmtTime12h(p.time);
+					var tag = p.custom_auto_closed ? " <span style='color:#b45309;font-weight:600;'>(Auto)</span>" : "";
+					return "<div><b>" + escapeHtml(p.log_type) + "</b>: " + escapeHtml(t) + tag + "</div>";
+				})
+				.join("");
+			html.push("<div style='font-weight:600;margin-bottom:4px;'>Recorded Punches (" + escapeHtml(activeReq.from_date) + ")</div>" + items);
+		}
+		var appliedTime = resolveAppliedTime(activeReq);
+		if (appliedTime) {
+			html.push("<div style='margin-top:6px;padding-top:6px;border-top:1px solid #e2e8f0;color:#1d4ed8;'><strong>Applied Time:</strong> " + escapeHtml(appliedTime) + "</div>");
+		}
+		box.innerHTML = html.join("");
+		targetParent.insertBefore(box, targetParent.firstChild);
+	}
+
+	function syncFromToTimeFields() {
+		if (window.location.pathname.indexOf("/hrms/attendance-requests") === -1) return;
+		var wrappers = document.querySelectorAll("div.flex.flex-col");
+		var selectedReason = "";
+		for (var i = 0; i < wrappers.length; i++) {
+			var lbl = wrappers[i].querySelector("span");
+			if (!lbl) continue;
+			var t = (lbl.textContent || "").trim();
+			if (t === "Request Type" || t === "Reason") {
+				var inp = wrappers[i].querySelector("input");
+				var btn = wrappers[i].querySelector("button");
+				selectedReason = ((inp && inp.value) || (btn && btn.textContent) || "").trim();
+			}
+		}
+		var showTimes = (selectedReason === "Regularization" || selectedReason === "On Duty");
+		for (var j = 0; j < wrappers.length; j++) {
+			var span = wrappers[j].querySelector("span");
+			if (!span) continue;
+			var label = (span.textContent || "").trim();
+			if (label === "From Time" || label === "To Time") {
+				wrappers[j].style.display = showTimes ? "" : "none";
+				var timeInput = wrappers[j].querySelector("input");
+				if (timeInput && timeInput.type !== "time") {
+					timeInput.type = "time";
+				}
+			}
+		}
+	}
+
+	var pending = null;
+	function scheduleRender() {
+		if (pending) return;
+		pending = requestAnimationFrame(function () {
+			pending = null;
+			renderPunchesBanner();
+			syncFromToTimeFields();
+		});
+	}
+
+	var observer = new MutationObserver(scheduleRender);
+	observer.observe(document.body, { subtree: true, childList: true });
+	setInterval(syncFromToTimeFields, 300);
+})();
+</script>
+"""
+
+
 def _get_team_attendance_js():
 	try:
 		js_path = frappe.get_app_path("hrms_custom", "public", "js", "team_attendance_pwa.js")
 		with open(js_path, "r", encoding="utf-8") as f:
 			code = f.read()
-		return f"<script>\n{{% raw %}}\n{code}\n{{% endraw %}}\n</script>"
+		return f"<script>\n{code}\n</script>"
 	except Exception:
 		return ""
 
@@ -1133,7 +1721,17 @@ def _get_compensatory_leave_js():
 		js_path = frappe.get_app_path("hrms_custom", "public", "js", "compensatory_leave_pwa.js")
 		with open(js_path, "r", encoding="utf-8") as f:
 			code = f.read()
-		return f"<script>\n{{% raw %}}\n{code}\n{{% endraw %}}\n</script>"
+		return f"<script>\n{code}\n</script>"
+	except Exception:
+		return ""
+
+
+def _get_pwa_refresh_sync_js():
+	try:
+		js_path = frappe.get_app_path("hrms_custom", "public", "js", "pwa_refresh_sync.js")
+		with open(js_path, "r", encoding="utf-8") as f:
+			code = f.read()
+		return f"<script>\n{code}\n</script>"
 	except Exception:
 		return ""
 
@@ -1144,27 +1742,42 @@ def get_context(context):
 	optional_leaves = frappe.get_all(
 		"Leave Type", filters={"is_optional_leave": 1}, pluck="name"
 	)
-	ctx.optional_leave_types_json = frappe.as_json(optional_leaves)
+	ctx.optional_leave_types_json = frappe.as_json(optional_leaves, indent=None)
 
 	if hasattr(ctx, "boot") and isinstance(ctx.boot, dict):
 		if "__messages" not in ctx.boot or not isinstance(ctx.boot["__messages"], dict):
 			ctx.boot["__messages"] = {}
 		ctx.boot["__messages"]["Open:Leave Application"] = "Pending Approval"
 		ctx.boot["__messages"]["Open"] = "Pending Approval"
+		ctx.boot["__messages"]["Frappe HR"] = "Aionion HR"
+		ctx.boot["__messages"]["Login to Frappe HR"] = "Login to Aionion HR"
+		ctx.boot["__messages"]["Install Frappe HR"] = "Install Aionion HR"
 
 	stock_path = frappe.get_app_path("hrms", "www", "hrms.html")
 	with open(stock_path, "r") as f:
 		html = f.read()
 
+	html = re.sub(r"<title>[^<]*Frappe HR[^<]*</title>", "<title>Aionion HR</title>", html, flags=re.IGNORECASE)
+	html = re.sub(r'content=(["\'])Frappe HR\1', 'content="Aionion HR"', html, flags=re.IGNORECASE)
+	html = re.sub(
+		r'<link[^>]*rel=["\']manifest["\'][^>]*>',
+		'<link rel="manifest" href="/api/method/hrms_custom.api.pwa_sync.get_webmanifest?v=2">',
+		html,
+		flags=re.IGNORECASE,
+	)
 	html = html.replace("</head>", HIDE_CSS + "</head>")
 	html = html.replace(
 		"frappe.boot = {{ boot }}",
-		'frappe.boot = {{ boot }}\n\t\t\tif (!window.frappe) window.frappe = Object();\n\t\t\tif (!window.frappe.boot) window.frappe.boot = Object();\n\t\t\tif (!window.frappe.boot["__messages"]) window.frappe.boot["__messages"] = Object();\n\t\t\twindow.frappe.boot["__messages"]["Open:Leave Application"] = "Pending Approval";\n\t\t\twindow.frappe.boot["__messages"]["Open"] = "Pending Approval";',
+		'frappe.boot = {{ boot }}\n\t\t\tif (!window.frappe) window.frappe = Object();\n\t\t\tif (!window.frappe.boot) window.frappe.boot = Object();\n\t\t\tif (!window.frappe.boot["__messages"]) window.frappe.boot["__messages"] = Object();\n\t\t\twindow.frappe.boot["__messages"]["Open:Leave Application"] = "Pending Approval";\n\t\t\twindow.frappe.boot["__messages"]["Open"] = "Pending Approval";\n\t\t\twindow.frappe.boot["__messages"]["Frappe HR"] = "Aionion HR";\n\t\t\twindow.frappe.boot["__messages"]["Login to Frappe HR"] = "Login to Aionion HR";\n\t\t\twindow.frappe.boot["__messages"]["Install Frappe HR"] = "Install Aionion HR";',
 	)
 	html = html.replace(
 		"</body>",
-		GATE_JS + ERROR_TOAST_JS + LEAVE_APPROVAL_GATE_JS + ATTENDANCE_APPROVAL_GATE_JS + HIDE_SHIFTS_JS + CANCEL_PENDING_LEAVE_JS + OPTIONAL_LEAVE_PWA_JS + _get_team_attendance_js() + _get_compensatory_leave_js() + "</body>",
+		GATE_JS + ERROR_TOAST_JS + LEAVE_APPROVAL_GATE_JS + ATTENDANCE_APPROVAL_GATE_JS + ATTENDANCE_CHECKINS_PWA_JS + HIDE_SHIFTS_JS + CANCEL_PENDING_LEAVE_JS + OPTIONAL_LEAVE_PWA_JS + "</body>",
 	)
 
-	ctx.stock_html = frappe.render_template(html, ctx)
+	rendered = frappe.render_template(html, ctx)
+	ctx.stock_html = rendered.replace(
+		"</body>",
+		_get_team_attendance_js() + _get_compensatory_leave_js() + _get_pwa_refresh_sync_js() + "</body>",
+	)
 	return ctx
