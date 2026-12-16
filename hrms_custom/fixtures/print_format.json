@@ -236,5 +236,32 @@
   "report": null,
   "show_section_headings": 0,
   "standard": "No"
+ },
+ {
+  "align_labels_right": 0,
+  "custom_format": 1,
+  "default_print_language": "en",
+  "disabled": 0,
+  "doc_type": "Increment Letter",
+  "docstatus": 0,
+  "doctype": "Print Format",
+  "font_size": 14,
+  "format_data": null,
+  "html": "{% set olps = frappe.db.get_value(\"Offer Letter Print Settings\", doc.company, [\"company_logo\", \"registered_address\", \"signatory_name\", \"signatory_designation\", \"signatory_signature\"], as_dict=True) or {} %}\n{% set letter_dt = frappe.utils.formatdate(doc.letter_date or frappe.utils.nowdate(), \"dd MMMM, yyyy\") %}\n{% set eff_dt = frappe.utils.formatdate(doc.effective_date, \"dd MMMM, yyyy\") %}\n{% set current_str = frappe.utils.fmt_money(doc.current_ctc or 0, currency=\"INR\") %}\n{% set revised_str = frappe.utils.fmt_money(doc.revised_ctc or 0, currency=\"INR\") %}\n{% set inc_amt_str = frappe.utils.fmt_money(doc.increment_amount or 0, currency=\"INR\") %}\n\n<div style=\"font-family: 'Times New Roman', Times, serif; font-size: 11pt; line-height: 1.6; color: #111; padding: 10px 15px;\">\n  <div style=\"text-align: center; border-bottom: 1.5px solid #222; padding-bottom: 10px; margin-bottom: 20px;\">\n    {% if olps.get(\"company_logo\") %}\n      <img src=\"{{ olps.get('company_logo') }}\" style=\"max-height: 55px; width: auto; margin-bottom: 4px;\" /><br>\n    {% endif %}\n    <div style=\"font-size: 13pt; font-weight: bold; letter-spacing: 0.5px; text-transform: uppercase;\">\n      {{ doc.company }}\n    </div>\n    {% if olps.get(\"registered_address\") %}\n      <div style=\"font-size: 9pt; color: #333; margin-top: 2px;\">\n        {{ olps.get(\"registered_address\") }}\n      </div>\n    {% endif %}\n  </div>\n\n  <table style=\"width: 100%; margin-bottom: 16px;\">\n    <tr>\n      <td style=\"text-align: left;\"><b>Ref:</b> {{ doc.name }}</td>\n      <td style=\"text-align: right;\"><b>Date:</b> {{ letter_dt }}</td>\n    </tr>\n  </table>\n\n  <p style=\"margin-bottom: 14px;\">\n    <b>To,</b><br>\n    <b>{{ doc.employee_name }}</b><br>\n    Employee ID: {{ doc.employee }}<br>\n    {% if doc.designation %}{{ doc.designation }}{% endif %}{% if doc.department %} | {{ doc.department }}{% endif %}<br>\n    {% if doc.branch %}{{ doc.branch }}{% endif %}\n  </p>\n\n  <h3 style=\"text-align: center; font-size: 12pt; font-weight: bold; text-decoration: underline; margin: 18px 0;\">\n    SUBJECT: COMPENSATION REVISION / INCREMENT LETTER\n  </h3>\n\n  <p>Dear <b>{{ doc.employee_name }}</b>,</p>\n\n  <p style=\"text-align: justify;\">\n    In recognition of your valuable contribution, dedication, and performance, the management of\n    <b>{{ doc.company }}</b> is pleased to revise your annual compensation (Cost to Company) with effect from\n    <b>{{ eff_dt }}</b>.\n  </p>\n\n  <table style=\"width: 100%; border-collapse: collapse; margin: 16px 0;\">\n    <tr>\n      <td style=\"border: 1px solid #333; padding: 8px; width: 45%;\"><b>Current Annual CTC</b></td>\n      <td style=\"border: 1px solid #333; padding: 8px;\">{{ current_str }}</td>\n    </tr>\n    <tr>\n      <td style=\"border: 1px solid #333; padding: 8px;\"><b>Revised Annual CTC</b></td>\n      <td style=\"border: 1px solid #333; padding: 8px;\"><b>{{ revised_str }}</b></td>\n    </tr>\n    <tr>\n      <td style=\"border: 1px solid #333; padding: 8px;\"><b>Annual Increment</b></td>\n      <td style=\"border: 1px solid #333; padding: 8px;\">{{ inc_amt_str }} ({{ \"%.2f\"|format(doc.increment_percentage or 0) }}%)</td>\n    </tr>\n    <tr>\n      <td style=\"border: 1px solid #333; padding: 8px;\"><b>Effective Date</b></td>\n      <td style=\"border: 1px solid #333; padding: 8px;\"><b>{{ eff_dt }}</b></td>\n    </tr>\n    {% if doc.new_designation %}\n    <tr>\n      <td style=\"border: 1px solid #333; padding: 8px;\"><b>Revised Designation</b></td>\n      <td style=\"border: 1px solid #333; padding: 8px;\"><b>{{ doc.new_designation }}</b></td>\n    </tr>\n    {% endif %}\n  </table>\n\n  {% if doc.remarks %}\n    <p style=\"text-align: justify;\"><b>Remarks:</b> {{ doc.remarks }}</p>\n  {% endif %}\n\n  <p style=\"text-align: justify;\">\n    All other terms and conditions of your employment remain unchanged. Please treat the details of your compensation as strictly confidential.\n  </p>\n\n  <p>We congratulate you on your achievement and wish you continued success with <b>{{ doc.company }}</b>.</p>\n\n  <div style=\"margin-top: 36px; page-break-inside: avoid;\">\n    <p style=\"margin-bottom: 6px;\"><b>For {{ doc.company }}</b></p>\n    {% if olps.get(\"signatory_signature\") %}\n      <img src=\"{{ olps.get('signatory_signature') }}\" style=\"max-height: 55px; width: auto; margin: 4px 0;\" /><br>\n    {% else %}\n      <div style=\"height: 45px;\"></div>\n    {% endif %}\n    <p style=\"margin: 0;\"><b>{{ olps.get(\"signatory_name\") or \"Authorized Signatory\" }}</b></p>\n    <p style=\"margin: 0;\">{{ olps.get(\"signatory_designation\") or \"Human Resources\" }}</p>\n  </div>\n</div>",
+  "line_breaks": 0,
+  "margin_bottom": 15.0,
+  "margin_left": 15.0,
+  "margin_right": 15.0,
+  "margin_top": 15.0,
+  "modified": "2026-12-14 10:26:00.000000",
+  "module": "Hrms Custom",
+  "name": "Increment Letter - Print",
+  "page_number": "Hide",
+  "print_format_builder": 0,
+  "print_format_builder_beta": 0,
+  "print_format_type": "Jinja",
+  "raw_printing": 0,
+  "show_section_headings": 0,
+  "standard": "No"
  }
 ]
