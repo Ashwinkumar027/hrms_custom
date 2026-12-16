@@ -59,7 +59,7 @@ def send_for_esign(doc_name):
 		pdf_bytes = frappe.get_print(
 			"Employee Agreement",
 			doc.name,
-			"Employee Agreement - Print",
+			("Employee Agreement - Corona" if getattr(doc, "company", "") == "Corona Creative Solutions Private Limited" else "Employee Agreement - Print"),
 			as_pdf=True,
 		)
 		pdf_b64 = base64.b64encode(pdf_bytes).decode("utf-8")

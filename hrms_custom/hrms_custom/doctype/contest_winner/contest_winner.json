@@ -27,18 +27,17 @@
  ],
  "fields": [
   {
-   "default": "Daily Contest",
    "fieldname": "contest_name",
    "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Contest / Campaign Name"
+   "label": "Contest / Campaign Name",
+   "reqd": 1
   },
   {
    "fieldname": "contest_period",
    "fieldtype": "Data",
    "in_list_view": 1,
-   "label": "Contest Period",
-   "reqd": 1
+   "label": "Contest Period"
   },
   {
    "fieldname": "award_position",
@@ -110,7 +109,6 @@
    "reqd": 1
   },
   {
-   "default": "Today",
    "fieldname": "payroll_date",
    "fieldtype": "Date",
    "label": "Payroll Date",
@@ -121,7 +119,6 @@
    "fieldtype": "Column Break"
   },
   {
-   "default": "Achieved contest target.",
    "fieldname": "remarks",
    "fieldtype": "Small Text",
    "label": "Remarks / Achievement"

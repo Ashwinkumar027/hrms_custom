@@ -55,16 +55,28 @@ class ContestWinner(Document):
 			return
 
 		amount_str = fmt_money(self.prize_amount, currency="INR")
-		period = frappe.utils.escape_html(self.contest_period or self.contest_name or "")
-		subject = _("Congratulations! Contest Reward for {0}").format(
-			self.contest_period or self.contest_name or "Contest"
+		subject = _("Congratulations! You're a Winner in {0}").format(self.contest_name)
+
+		remarks_row = (
+			f"<p><strong>Achievement:</strong> {frappe.utils.escape_html(self.remarks)}</p>"
+			if self.remarks
+			else ""
+		)
+		period_text = f" ({frappe.utils.escape_html(self.contest_period)})" if self.contest_period else ""
+		award_text = (
+			f"<strong>{frappe.utils.escape_html(self.award_position)}</strong> in "
+			if self.award_position
+			else "a winner in "
 		)
 
 		message = f"""
 		<div style="font-family: Arial, sans-serif; color: #222; line-height: 1.6; max-width: 600px;">
 			<p>Dear {frappe.utils.escape_html(self.employee_name or self.employee)},</p>
-			<p>Congratulations! We are pleased to inform you that you have successfully achieved the contest target for the period <strong>{period}</strong>.</p>
+			<p>Congratulations! We are pleased to announce that you have been selected as {award_text}<strong>{frappe.utils.escape_html(self.contest_name)}</strong>{period_text}.</p>
+			{remarks_row}
 			<p><strong>Reward Amount:</strong> {amount_str}</p>
+			<p>Your reward amount will be credited along with your upcoming salary under <strong>Additional Salary</strong> in your payslip.</p>
+			<p>Thank you for your dedication and keep up the great work!</p>
 			<p>Warm regards,<br><strong>HR Team</strong></p>
 		</div>
 		"""

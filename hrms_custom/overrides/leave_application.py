@@ -35,7 +35,7 @@ class CustomLeaveApplication(LeaveApplication):
 					message=args.message,
 				)
 				frappe.msgprint(_("Email sent to {0}").format(contact))
-			except frappe.OutgoingEmailError:
+			except Exception:
 				pass
 
 	def before_cancel(self):

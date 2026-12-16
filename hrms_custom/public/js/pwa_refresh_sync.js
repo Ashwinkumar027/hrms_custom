@@ -913,6 +913,29 @@
 				var mod = el.getAttribute("data-mod");
 				var act = appBtn ? "Approve" : "Reject";
 
+				var extractServerMsg = function (d, fallback) {
+					try {
+						if (d && d._server_messages) {
+							var arr = JSON.parse(d._server_messages);
+							if (Array.isArray(arr) && arr.length) {
+								var item = JSON.parse(arr[0]);
+								if (item && item.message) {
+									var tmp = document.createElement("div");
+									tmp.innerHTML = item.message;
+									var txt = (tmp.textContent || tmp.innerText || "").trim();
+									if (txt) return txt;
+								}
+							}
+						}
+						if (d && d.exception) {
+							var parts = String(d.exception).split(": ");
+							var msg = parts.length > 1 ? parts.slice(1).join(": ").trim() : String(d.exception).trim();
+							if (msg) return msg;
+						}
+					} catch (e) {}
+					return fallback || "Action failed";
+				};
+
 				var runAction = function (reasonText) {
 					el.disabled = true;
 					el.textContent = act === "Approve" ? "Approving..." : "Rejecting...";
@@ -921,7 +944,12 @@
 						headers: { "Content-Type": "application/json", "X-Frappe-CSRF-Token": getCsrf() },
 						body: JSON.stringify({ doctype: dt, docname: dn, action: act, reason: reasonText || null, expected_modified: mod }),
 					})
-						.then(function (r) { return r.json().then(function (d) { if (!r.ok || d.exc) throw new Error("Action failed"); return d; }); })
+						.then(function (r) {
+							return r.json().then(function (d) {
+								if (!r.ok || d.exc) throw new Error(extractServerMsg(d, "Action failed"));
+								return d;
+							});
+						})
 						.then(function () {
 							loadTeamRequestsData();
 							checkSyncStamp(true);
@@ -929,7 +957,7 @@
 						.catch(function (err) {
 							el.disabled = false;
 							el.textContent = act;
-							alert(err.message || "Could not process request.");
+							showPwaToast(err.message || "Could not process request.", true);
 						});
 				};
 
@@ -1272,21 +1300,26 @@
 		} else {
 			bodyHtml = [
 				'<div style="display:flex;flex-direction:column;gap:8px;font-size:12px;line-height:1.4;color:#334155;">',
+				'  <div style="font-size:11px;color:#64748b;margin-top:-4px;">Examples shown below may vary by Shift Type.</div>',
 				'  <div style="padding:9px 11px;border-radius:10px;background:#f0fdf4;border:1px solid #bbf7d0;">',
 				'    <div style="font-weight:700;color:#15803d;margin-bottom:2px;">Grace Time</div>',
 				'    <div>Allowed arrival buffer after shift start; counts as On Time.</div>',
+				'    <div style="margin-top:3px;font-size:11px;color:#166534;"><b>Example:</b> 9:00 to 9:15</div>',
 				'  </div>',
 				'  <div style="padding:9px 11px;border-radius:10px;background:#ecfeff;border:1px solid #a5f3fc;">',
 				'    <div style="font-weight:700;color:#0891b2;margin-bottom:2px;">Grace Days</div>',
 				'    <div>Monthly allowance for late arrivals within the time limit (0 LOP).</div>',
+				'    <div style="margin-top:3px;font-size:11px;color:#155e75;"><b>Example:</b> Grace Days is 5 (above 9:15 to 9:30)</div>',
 				'  </div>',
 				'  <div style="padding:9px 11px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;">',
 				'    <div style="font-weight:700;color:#b45309;margin-bottom:2px;">Exceeded Grace</div>',
 				'    <div>Late arrivals after monthly grace days are used mark Half-Day LOP.</div>',
+				'    <div style="margin-top:3px;font-size:11px;color:#92400e;"><b>Example:</b> 6th day above 9:15 to 9:30</div>',
 				'  </div>',
 				'  <div style="padding:9px 11px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;">',
 				'    <div style="font-weight:700;color:#b91c1c;margin-bottom:2px;">Above Time Limit</div>',
-				'    <div>Arrivals past the late time limit bypass grace and mark Half-Day LOP.</div>',
+				'    <div>Arrivals past the late time limit bypass grace and mark Half-Day LOP (won&apos;t come under Grace Days).</div>',
+				'    <div style="margin-top:3px;font-size:11px;color:#991b1b;"><b>Example:</b> Above 9:30</div>',
 				'  </div>',
 				'</div>',
 			].join("\n");
@@ -1486,6 +1519,12 @@
 				if (e.target.closest("#aion-cyc-next") && attCycleData) {
 					e.preventDefault(); loadAttendanceCycleSummary(attCycleData.next_ref_date); return;
 				}
+				if (e.target.closest("[data-aion-legend-clear]")) {
+					e.preventDefault();
+					attActiveLegend = null;
+					renderAttendanceEnhancement();
+					return;
+				}
 				var leg = e.target.closest("[data-aion-legend]");
 				if (leg) {
 					var k = leg.getAttribute("data-aion-legend");
@@ -1535,26 +1574,56 @@
 			none: "transparent",
 		};
 
+		// Inject <progress> styling once for Cycle Summary meter
+		if (!document.getElementById("aion-grace-progress-css")) {
+			var pgStyle = document.createElement("style");
+			pgStyle.id = "aion-grace-progress-css";
+			pgStyle.textContent = "progress.aion-grace-meter{appearance:none;border:0 solid;overflow:clip;width:100%;height:7px;border-radius:9999px;background:#e2e8f0;display:block;}progress.aion-grace-meter::-webkit-progress-bar{background:transparent;}progress.aion-grace-meter::-webkit-progress-value{background:var(--aion-meter-color,#0891b2);border-radius:9999px;transition:inline-size .25s ease;}progress.aion-grace-meter::-moz-progress-bar{background:var(--aion-meter-color,#0891b2);border-radius:9999px;transition:inline-size .25s ease;}";
+			document.head.appendChild(pgStyle);
+		}
+
 		// Cycle Grace Card (NEVER show Shift Name or Shift Time!)
 		var pct = d.max_grace_days > 0 ? Math.min(100, Math.round((d.grace_used / d.max_grace_days) * 100)) : 0;
+		var isExhausted = d.max_grace_days > 0 && d.grace_remaining <= 0;
+		var isNearLimit = d.max_grace_days > 0 && pct >= 80;
+		var meterColor = d.max_grace_days <= 0 ? "#94a3b8" : (isExhausted ? "#dc2626" : (isNearLimit ? "#d97706" : "#0891b2"));
+		var badgeStyle = d.max_grace_days <= 0
+			? "background:#f1f5f9;color:#475569;"
+			: (isExhausted ? "background:#fef2f2;color:#b91c1c;" : (isNearLimit ? "background:#fffbeb;color:#b45309;" : "background:#ecfeff;color:#0891b2;"));
 		var graceValHtml = d.max_grace_days > 0
-			? ('<span style="font-weight:700;color:#0f172a;">' + d.grace_remaining + ' left <span style="font-weight:500;color:#64748b;">· ' + d.grace_used + '/' + d.max_grace_days + ' used</span></span>')
-			: '<span style="font-weight:600;color:#64748b;">0 grace days allowed</span>';
+			? ('<span style="padding:2px 8px;border-radius:9999px;font-size:11px;font-weight:700;' + badgeStyle + '">' + d.grace_remaining + ' left · ' + d.grace_used + '/' + d.max_grace_days + ' used</span>')
+			: '<span style="padding:2px 8px;border-radius:9999px;font-size:11px;font-weight:600;' + badgeStyle + '">0 grace days allowed</span>';
+		var graceCaption = d.max_grace_days <= 0
+			? "Your shift has 0 grace days — late arrivals mark 0.5d LOP."
+			: (isExhausted
+				? "Grace exhausted — next late arrival marks 0.5d LOP."
+				: "Within monthly grace allowance — 0 LOP deducted.");
+		var exActive = d.exceeded_grace_count > 0;
+		var limActive = d.above_time_limit_count > 0;
 		var graceBlock = d.grace_enabled
 			? [
-				'<div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px;">',
-				'  <span style="color:#475569;">Grace Balance</span>',
-				'  ' + graceValHtml,
+				'<div style="padding:10px 12px;border-radius:11px;background:#f8fafc;border:1px solid #e2e8f0;margin-bottom:9px;">',
+				'  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;margin-bottom:7px;">',
+				'    <span style="font-weight:600;color:#475569;">Grace Balance</span>',
+				'    ' + graceValHtml,
+				'  </div>',
+				'  <progress class="aion-grace-meter" value="' + (d.max_grace_days > 0 ? d.grace_used : 0) + '" max="' + (d.max_grace_days > 0 ? d.max_grace_days : 1) + '" aria-label="Grace days used" style="--aion-meter-color:' + meterColor + ';margin-bottom:6px;"></progress>',
+				'  <div style="font-size:11px;color:#64748b;line-height:1.35;">' + graceCaption + '</div>',
 				'</div>',
-				'<div style="width:100%;height:6px;border-radius:9999px;background:#f1f5f9;overflow:hidden;margin-bottom:10px;">',
-				'  <div style="height:100%;width:' + pct + '%;background:#06b6d4;border-radius:9999px;"></div>',
-				'</div>',
-				'<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;padding-top:8px;border-top:1px solid #f1f5f9;font-size:11px;">',
-				'  <div><div style="color:#64748b;">Exceeded Grace</div><div style="font-weight:700;color:' + (d.exceeded_grace_count > 0 ? "#dc2626" : "#0f172a") + ';margin-top:2px;">' + d.exceeded_grace_count + ' day (' + d.exceeded_grace_lop_days + 'd LOP)</div></div>',
-				'  <div style="border-left:1px solid #f1f5f9;padding-left:8px;"><div style="color:#64748b;">Above Time Limit</div><div style="font-weight:700;color:' + (d.above_time_limit_count > 0 ? "#dc2626" : "#0f172a") + ';margin-top:2px;">' + d.above_time_limit_count + ' day (' + d.above_time_limit_lop_days + 'd LOP)</div></div>',
+				'<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px;">',
+				'  <div style="padding:9px 10px;border-radius:10px;background:' + (exActive ? "#fef2f2" : "#f8fafc") + ';border:1px solid ' + (exActive ? "#fecaca" : "#e2e8f0") + ';">',
+				'    <div style="color:#64748b;font-weight:500;">Exceeded Grace</div>',
+				'    <div style="font-size:13px;font-weight:700;color:' + (exActive ? "#b91c1c" : "#0f172a") + ';margin-top:2px;">' + d.exceeded_grace_count + ' day</div>',
+				'    <div style="font-size:11px;font-weight:600;color:' + (exActive ? "#dc2626" : "#64748b") + ';">' + d.exceeded_grace_lop_days + 'd LOP</div>',
+				'  </div>',
+				'  <div style="padding:9px 10px;border-radius:10px;background:' + (limActive ? "#fef2f2" : "#f8fafc") + ';border:1px solid ' + (limActive ? "#fecaca" : "#e2e8f0") + ';">',
+				'    <div style="color:#64748b;font-weight:500;">Above Time Limit</div>',
+				'    <div style="font-size:13px;font-weight:700;color:' + (limActive ? "#b91c1c" : "#0f172a") + ';margin-top:2px;">' + d.above_time_limit_count + ' day</div>',
+				'    <div style="font-size:11px;font-weight:600;color:' + (limActive ? "#dc2626" : "#64748b") + ';">' + d.above_time_limit_lop_days + 'd LOP</div>',
+				'  </div>',
 				'</div>',
 			].join("\n")
-			: '<div style="font-size:12px;color:#64748b;">Grace Balance: <b style="color:#0f172a;">Grace N/A</b> (late marking disabled)</div>';
+			: '<div style="padding:10px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12px;color:#64748b;">Grace Balance: <b style="color:#0f172a;">Grace N/A</b> (late marking disabled)</div>';
 
 		var otherDed = (d.missing_checkout_lop_days > 0 || d.absent_lwp_days > 0)
 			? '<div style="padding-top:8px;margin-top:8px;border-top:1px solid #f1f5f9;display:flex;justify-content:space-between;font-size:11px;color:#475569;"><span>Missing Out: <b>' + d.missing_checkout_lop_days + 'd LOP</b></span><span>Absent / LWP: <b>' + d.absent_lwp_days + 'd</b></span></div>'
@@ -1612,7 +1681,7 @@
 			'      <span style="font-size:13px;font-weight:700;color:#0f172a;">Cycle Summary</span>',
 			'      <button id="aion-grace-info-btn" type="button" aria-label="Grace rules info" style="width:18px;height:18px;border-radius:9999px;border:1px solid #cbd5e1;background:#f8fafc;color:#475569;font-size:11px;font-weight:700;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;padding:0;">i</button>',
 			'    </div>',
-			'    <span style="font-size:11px;font-weight:600;color:#64748b;">' + escapeHtml(d.cycle_label) + '</span>',
+			'    <span style="padding:3px 9px;border-radius:9999px;background:#f1f5f9;font-size:11px;font-weight:600;color:#475569;">' + escapeHtml(d.cycle_label) + '</span>',
 			'  </div>',
 			graceBlock,
 			otherDed,
@@ -1630,6 +1699,7 @@
 			calCells.join("\n"),
 			'  </div>',
 			'  <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid #f1f5f9;">',
+			attActiveLegend ? ('  <div style="grid-column:1 / -1;display:flex;align-items:center;justify-content:space-between;padding:4px 8px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;font-size:11px;color:#475569;"><span>Filtering calendar by <b>' + escapeHtml((legDefs.find(function (x) { return x.k === attActiveLegend; }) || {}).label || attActiveLegend) + '</b></span><button type="button" data-aion-legend-clear="1" style="border:none;background:none;color:#1d4ed8;font-weight:600;font-size:11px;cursor:pointer;padding:0;">Show all</button></div>') : '',
 			legDefs.map(function (it) {
 				var stStyle = (attActiveLegend === it.k) ? it.active : "border:1px solid #f1f5f9;background:#f8fafc;";
 				return '<button type="button" data-aion-legend="' + it.k + '" style="padding:6px 9px;border-radius:9px;display:flex;align-items:center;justify-content:space-between;font-size:11px;color:#334155;cursor:pointer;' + stStyle + '"><span style="display:flex;align-items:center;gap:6px;"><span style="width:7px;height:7px;border-radius:9999px;background:' + it.dot + ';"></span><span>' + it.label + '</span></span><b style="color:#0f172a;">' + it.count + '</b></button>';
@@ -1840,6 +1910,69 @@
 		empty.style.cssText = "margin:8px 0 4px 0;padding:16px;border-radius:12px;background:#ffffff;border:1px solid #e2e8f0;text-align:center;font-size:12px;color:#64748b;";
 		empty.textContent = "No leave balances allocated yet";
 		section.insertBefore(empty, anchor.nextSibling);
+	}
+
+	function showPwaToast(message, isError) {
+		var existing = document.getElementById("aion-pwa-toast");
+		if (existing) existing.remove();
+		var toast = document.createElement("div");
+		toast.id = "aion-pwa-toast";
+		toast.setAttribute("role", "status");
+		toast.style.cssText = "position:fixed;bottom:76px;left:50%;transform:translateX(-50%);z-index:99999;max-width:90vw;padding:10px 14px;border-radius:12px;font-size:12px;font-weight:600;box-shadow:0 8px 24px rgba(15,23,42,0.22);display:flex;align-items:center;gap:8px;transition:opacity 0.25s ease;" + (isError ? "background:#dc2626;color:#ffffff;" : "background:#0f172a;color:#ffffff;");
+		var span = document.createElement("span");
+		span.textContent = message || "";
+		toast.appendChild(span);
+		document.body.appendChild(toast);
+		setTimeout(function () {
+			toast.style.opacity = "0";
+			setTimeout(function () { if (toast.parentNode) toast.parentNode.removeChild(toast); }, 250);
+		}, 4000);
+	}
+
+	function hideShiftFilterInHistory() {
+		var p = getPath();
+		var isHistoryRoute = p.indexOf("/hrms/attendance-requests") !== -1 || p.indexOf("/hrms/leave") !== -1;
+		if (!isHistoryRoute) return;
+		var containers = document.querySelectorAll("ion-modal, [role='dialog'], .fixed");
+		for (var i = 0; i < containers.length; i++) {
+			var box = containers[i];
+			var text = box.textContent || "";
+			if (text.indexOf("Filters") === -1 || text.indexOf("Apply Filters") === -1) continue;
+			var nodes = box.querySelectorAll("div, label, span");
+			var hasDateFilter = false;
+			var filtersHeading = null;
+			for (var j = 0; j < nodes.length; j++) {
+				var el = nodes[j];
+				if (el.children && el.children.length > 0) continue;
+				var txt = (el.textContent || "").trim();
+				if (txt === "Filters" && !filtersHeading) filtersHeading = el;
+				if (txt === "Shift") {
+					var fieldWrap = el.closest(".flex.flex-col") || el.parentElement;
+					if (fieldWrap && (fieldWrap.textContent || "").indexOf("Apply Filters") === -1) {
+						fieldWrap.style.display = "none";
+					}
+				}
+			}
+			var inputs = box.querySelectorAll("input");
+			for (var k = 0; k < inputs.length; k++) {
+				if (inputs[k].offsetParent !== null && (inputs[k].value || "").trim()) {
+					hasDateFilter = true;
+					break;
+				}
+			}
+			if (filtersHeading) {
+				var badge = box.querySelector("[data-aion-filter-active]");
+				if (hasDateFilter && !badge) {
+					badge = document.createElement("span");
+					badge.setAttribute("data-aion-filter-active", "1");
+					badge.style.cssText = "margin-left:8px;padding:2px 8px;border-radius:9999px;background:#eff6ff;color:#1d4ed8;font-size:11px;font-weight:600;vertical-align:middle;";
+					badge.textContent = "Active";
+					filtersHeading.appendChild(badge);
+				} else if (!hasDateFilter && badge) {
+					badge.remove();
+				}
+			}
+		}
 	}
 
 	function polishForms() {
@@ -2198,6 +2331,7 @@
 		polishLeavesEmptyState();
 		polishLeaveRequestItems();
 		polishForms();
+		hideShiftFilterInHistory();
 		polishRequestDetailModal();
 		polishNotifications();
 		polishProfile();

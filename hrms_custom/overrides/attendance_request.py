@@ -269,12 +269,15 @@ class CustomAttendanceRequest(AttendanceRequest):
         if not recipient:
             return
 
-        frappe.sendmail(
-            recipients=[recipient],
-            sender=get_hr_sender(),
-            subject=subject,
-            message=message,
-        )
+        try:
+            frappe.sendmail(
+                recipients=[recipient],
+                sender=get_hr_sender(),
+                subject=subject,
+                message=message,
+            )
+        except Exception:
+            frappe.log_error(title="Attendance Request Email Failed", message=frappe.get_traceback())
 
     def _requires_from_to_time(self):
         if self._is_permission():
