@@ -1609,11 +1609,16 @@ ATTENDANCE_CHECKINS_PWA_JS = """
 	}
 
 	function renderPunchesBanner() {
+		var isArqPage = window.location.pathname.indexOf("/hrms/attendance-request") !== -1;
+		if (!isArqPage) {
+			document.querySelectorAll("#aionion-arq-punches").forEach(function (el) {
+				if (!el.closest("ion-modal")) el.remove();
+			});
+		}
 		if (!activeReq) return;
 		var key = getKey(activeReq);
 		if (!(key in punchesByKey)) return;
 
-		var isArqPage = window.location.pathname.indexOf("/hrms/attendance-request") !== -1;
 		var sheet = document.querySelector("ion-modal .ion-page, .ion-page");
 		var targetParent = null;
 		if (isArqPage) {

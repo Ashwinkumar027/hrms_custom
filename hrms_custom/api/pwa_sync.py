@@ -734,19 +734,61 @@ def action_team_request(
         frappe.throw(_("This request has already been processed."))
 
     if doctype == "Attendance Request":
+        from frappe.model.workflow import (
+            WorkflowTransitionError,
+            evaluate_workflow_value,
+            get_workflow,
+            has_approval_access,
+            is_transition_condition_satisfied,
+        )
+
         if getattr(doc, "workflow_state", None) in ("Approved", "Rejected", "Cancelled"):
             frappe.throw(_("This request has already been processed."))
         # Workflow state transition calls validate/before_submit including payroll lock & quota checks.
         try:
             apply_workflow(doc, action)
-        except (frappe.PermissionError, WorkflowPermissionError):
-            # Explicit manager authorization already verified above; allow reports_to / leave_approver
-            # transition without granting arbitrary permissions outside this call.
+        except (frappe.PermissionError, WorkflowPermissionError, WorkflowTransitionError):
+            workflow = get_workflow(doc.doctype)
+            curr_state = doc.get(workflow.workflow_state_field)
+            transition = None
+            for t in workflow.transitions:
+                if t.state == curr_state and t.action == action:
+                    if not t.condition or is_transition_condition_satisfied(t, doc):
+                        transition = t
+                        break
+            if not transition:
+                raise
+            if not has_approval_access(frappe.session.user, doc, transition):
+                frappe.throw(_("Self approval is not allowed"), frappe.PermissionError)
+
+            next_state = next((s for s in workflow.states if s.state == transition.next_state), None)
+            if not next_state:
+                raise
+
+            # Explicit manager authorization already verified above; apply transition thread-safely
+            # without mutating global role caches or permissions outside this call.
             prev_ignore_perms = getattr(frappe.flags, "ignore_permissions", False)
             frappe.flags.ignore_permissions = True
+            doc.flags.ignore_permissions = True
             doc.flags.authorized_manager_transition = True
             try:
-                apply_workflow(doc, action)
+                doc.set(workflow.workflow_state_field, transition.next_state)
+                if next_state.update_field:
+                    update_value = evaluate_workflow_value(
+                        next_state.update_value, next_state.evaluate_as_expression, doc
+                    )
+                    doc.set(next_state.update_field, update_value)
+                if cint(next_state.doc_status) == 1:
+                    doc.submit()
+                else:
+                    doc.save()
+                open_actions = frappe.get_all(
+                    "Workflow Action",
+                    filters={"reference_doctype": doc.doctype, "reference_name": doc.name, "status": "Open"},
+                    pluck="name",
+                )
+                for wa_name in open_actions:
+                    frappe.db.set_value("Workflow Action", wa_name, {"status": "Completed", "completed_by": frappe.session.user})
             finally:
                 frappe.flags.ignore_permissions = prev_ignore_perms
         if reason and str(reason).strip():
