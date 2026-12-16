@@ -1,6 +1,6 @@
 import time
 import frappe
-from frappe.utils import add_days, getdate, nowdate
+from frappe.utils import add_days, flt, get_datetime, getdate, nowdate
 
 from hrms_custom.hrms_custom.utils.attendance_request_guard import (
     has_full_day_request,
@@ -26,10 +26,10 @@ def execute(since_date=None):
         filters={
             "docstatus": 1,
             "attendance_date": ["between", [lower_bound, yesterday]],
-            "status": ["in", ["Present", "Half Day"]],
+            "status": ["in", ["Present", "Half Day", "Absent"]],
             "custom_absent_due_to_missing_checkout": ["!=", 1],
         },
-        fields=["name", "employee", "employee_name", "attendance_date", "leave_application", "shift"],
+        fields=["name", "employee", "employee_name", "attendance_date", "status", "in_time", "out_time", "working_hours", "leave_application", "shift"],
         order_by="employee asc, attendance_date asc, name asc",
     )
 
@@ -57,8 +57,14 @@ def execute(since_date=None):
             ):
                 continue
         try:
-            if _last_checkout_was_auto_closed(att.name):
-                if _force_absent(att):
+            auto_out = None
+            is_auto = _last_checkout_was_auto_closed(att.name)
+            if not is_auto and att.get("status") == "Absent":
+                auto_out = _find_unlinked_auto_closed_out(att)
+                is_auto = bool(auto_out)
+            if is_auto:
+                ok = _force_absent(att, auto_out=auto_out) if auto_out else _force_absent(att)
+                if ok:
                     corrected += 1
         except Exception:
             frappe.log_error(
@@ -83,6 +89,30 @@ def _last_checkout_was_auto_closed(attendance_name):
         return False
 
     return bool(cint_safe(last_out[0].custom_auto_closed))
+
+
+def _find_unlinked_auto_closed_out(att):
+    if not att.get("in_time") or att.get("out_time"):
+        return None
+    in_dt = get_datetime(att.get("in_time"))
+    win_end = f"{add_days(getdate(att.get('attendance_date')), 1)} 12:00:00"
+    unlinked_outs = frappe.get_all(
+        "Employee Checkin",
+        filters={
+            "employee": att.get("employee"),
+            "log_type": "OUT",
+            "time": ["between", [in_dt, win_end]],
+        },
+        fields=["name", "custom_auto_closed", "time", "attendance", "shift_start"],
+        order_by="time desc, creation desc, name desc",
+        limit_page_length=1,
+    )
+    if unlinked_outs:
+        o = unlinked_outs[0]
+        if not o.get("attendance") and cint_safe(o.get("custom_auto_closed")):
+            if not o.get("shift_start") or getdate(o.get("shift_start")) == getdate(att.get("attendance_date")):
+                return o
+    return None
 
 
 def cint_safe(value):
@@ -120,7 +150,7 @@ def _is_holiday_or_weekly_off(employee, att_date, shift=None):
     return bool(frappe.db.exists("Holiday", {"parent": hl, "holiday_date": d}))
 
 
-def _force_absent(att, max_retries=3):
+def _force_absent(att, max_retries=3, auto_out=None):
     is_holiday = _is_holiday_or_weekly_off(att.employee, att.attendance_date, att.get("shift"))
     for attempt in range(1, max_retries + 1):
         try:
@@ -133,6 +163,14 @@ def _force_absent(att, max_retries=3):
                 _log(f"Skipped {att.name} - docstatus changed to {current_docstatus} before update")
                 return False
 
+            extra_fields = {}
+            if auto_out and att.get("in_time") and not att.get("out_time"):
+                extra_fields["out_time"] = auto_out.get("time")
+                extra_fields["working_hours"] = round(
+                    max((get_datetime(auto_out.get("time")) - get_datetime(att.get("in_time"))).total_seconds() / 3600.0, 0.0),
+                    2,
+                )
+
             if is_holiday:
                 # On Weekly Off / Holiday, flag missing checkout (blocks Comp-Off until regularized)
                 # without charging a 0.5 Loss of Pay salary deduction.
@@ -140,6 +178,7 @@ def _force_absent(att, max_retries=3):
                     "Attendance",
                     att.name,
                     {
+                        **extra_fields,
                         "custom_absent_due_to_missing_checkout": 1,
                         "custom_absent_reason": ABSENT_REASON,
                     },
@@ -150,6 +189,7 @@ def _force_absent(att, max_retries=3):
                     "Attendance",
                     att.name,
                     {
+                        **extra_fields,
                         "status": "Half Day",
                         "half_day_status": "Absent",
                         "leave_type": "Loss of Pay",
@@ -162,6 +202,8 @@ def _force_absent(att, max_retries=3):
                     },
                     update_modified=True,
                 )
+            if auto_out and auto_out.get("name"):
+                frappe.db.set_value("Employee Checkin", auto_out["name"], "attendance", att.name, update_modified=False)
             frappe.db.commit()
             return True
         except Exception as exc:

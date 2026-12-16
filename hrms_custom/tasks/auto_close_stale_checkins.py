@@ -114,6 +114,18 @@ def _close_if_window_passed(log, commit=True):
     out_doc.shift = log.shift
     out_doc.custom_auto_closed = 1
     out_doc.skip_auto_attendance = 0
+    # Link to existing Attendance if Auto Attendance already ran for this shift date
+    existing_att = frappe.db.get_value(
+        "Attendance",
+        {
+            "employee": log.employee,
+            "attendance_date": getdate(log.get("shift_start") or log.time),
+            "docstatus": 1,
+        },
+        "name",
+    )
+    if existing_att:
+        out_doc.attendance = existing_att
     out_doc.flags.ignore_permissions = True
     out_doc.insert()
 
