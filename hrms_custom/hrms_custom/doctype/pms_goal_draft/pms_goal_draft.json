@@ -1,0 +1,127 @@
+{
+ "actions": [],
+ "autoname": "field:employee",
+ "creation": "2026-12-18 15:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "employee",
+  "employee_name",
+  "company",
+  "column_break_1",
+  "status",
+  "source_appraisal_cycle",
+  "last_imported_cycle",
+  "section_break_kpis",
+  "pms_banner_html",
+  "custom_pms_kpis"
+ ],
+ "fields": [
+  {
+   "fieldname": "employee",
+   "fieldtype": "Link",
+   "ignore_user_permissions": 1,
+   "in_list_view": 1,
+   "label": "Employee",
+   "options": "Employee",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fetch_from": "employee.employee_name",
+   "fieldname": "employee_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Employee Name",
+   "read_only": 1
+  },
+  {
+   "fetch_from": "employee.company",
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Draft",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "label": "Status",
+   "options": "Draft\nImported",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source_appraisal_cycle",
+   "fieldtype": "Link",
+   "label": "Prompted By Cycle",
+   "options": "Appraisal Cycle",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_imported_cycle",
+   "fieldtype": "Link",
+   "label": "Last Imported Into Cycle",
+   "options": "Appraisal Cycle",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_kpis",
+   "fieldtype": "Section Break",
+   "label": "Next-Cycle KRAs & KPIs"
+  },
+  {
+   "fieldname": "pms_banner_html",
+   "fieldtype": "HTML",
+   "label": "Weightage Summary"
+  },
+  {
+   "fieldname": "custom_pms_kpis",
+   "fieldtype": "Table",
+   "label": "KRAs & KPIs (Perspectives as Titles Only — Total Weightage = 100%)",
+   "options": "PMS KPI Row"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-18 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "HRMS custom",
+ "name": "PMS Goal Draft",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "HR Manager"
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Employee",
+   "write": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

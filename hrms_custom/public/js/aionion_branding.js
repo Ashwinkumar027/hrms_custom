@@ -63,16 +63,46 @@
 		});
 	}
 
+	// Fix ERPNext link formatters blindly appending doc.employee_name / doc.item_name / doc.project_name
+	// to secondary Link fields targeting the same DocType (e.g. reviewer/leadership/approver links).
+	function fixErpnextLinkFormatters() {
+		if (!window.frappe || !frappe.form || !frappe.form.link_formatters) return;
+		const targets = {
+			Employee: "employee",
+			Item: "item_code",
+			Project: "project",
+		};
+		Object.keys(targets).forEach((doctype) => {
+			const primaryField = targets[doctype];
+			const orig = frappe.form.link_formatters[doctype];
+			if (!orig || orig._aionion_wrapped) return;
+			const wrapped = function (value, doc, df) {
+				if (!value || !doc || !df) return value;
+				if (df.fieldname === primaryField) {
+					return orig.call(this, value, doc, df);
+				}
+				if (doc[primaryField] && value === doc[primaryField]) {
+					return orig.call(this, value, doc, df);
+				}
+				return value;
+			};
+			wrapped._aionion_wrapped = true;
+			frappe.form.link_formatters[doctype] = wrapped;
+		});
+	}
+
 	function applyBranding() {
 		cleanTitle();
 		cleanDeskLabels();
 		hideBlockedDeskIcons();
+		fixErpnextLinkFormatters();
 	}
 
 	applyBranding();
 	setTimeout(applyBranding, 500);
 	setTimeout(applyBranding, 1500);
 	if (window.jQuery) {
+		jQuery(document).on("app_ready", fixErpnextLinkFormatters);
 		jQuery(document).on("page-change", applyBranding);
 	}
 

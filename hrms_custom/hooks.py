@@ -22,6 +22,8 @@ doctype_js = {
     "Leave Application": "public/js/leave_application.js",
     "Attendance Request": "public/js/attendance_request.js",
     "Compensatory Leave Request": "public/js/compensatory_leave_request.js",
+    "Appraisal Cycle": "public/js/appraisal_cycle.js",
+    "Appraisal": "public/js/appraisal.js",
 }
 
 fixtures = [
@@ -118,7 +120,8 @@ fixtures = [
         "filters": [["name", "in", [
             "TA Reporting Manager",
             "TA Admin Verifier",
-            "TA Accounts Approver"
+            "TA Accounts Approver",
+            "PMS Final Approver"
         ]]],
     },
     {
@@ -196,6 +199,8 @@ override_doctype_class = {
     "Leave Application": "hrms_custom.overrides.leave_application.CustomLeaveApplication",
     "Interview": "hrms_custom.overrides.interview.CustomInterview",
     "Compensatory Leave Request": "hrms_custom.overrides.compensatory_leave_request.CustomCompensatoryLeaveRequest",
+    "Appraisal Cycle": "hrms_custom.overrides.appraisal_cycle.CustomAppraisalCycle",
+    "Appraisal": "hrms_custom.overrides.appraisal.CustomAppraisal",
 }
 
 override_whitelisted_methods = {
@@ -218,6 +223,8 @@ permission_query_conditions = {
     "Attendance": "hrms_custom.permissions.attendance.get_permission_query_conditions",
     "Employee Agreement": "hrms_custom.permissions.employee_agreement.get_permission_query_conditions",
     "Compensatory Leave Request": "hrms_custom.permissions.compensatory_leave_request.get_permission_query_conditions",
+    "Appraisal": "hrms_custom.permissions.appraisal.get_permission_query_conditions",
+    "PMS Goal Draft": "hrms_custom.permissions.pms_goal_draft.get_permission_query_conditions",
 }
 
 has_permission = {
@@ -226,6 +233,8 @@ has_permission = {
     "Compensatory Leave Request": "hrms_custom.permissions.compensatory_leave_request.has_permission",
     "Attendance": "hrms_custom.permissions.attendance.has_permission",
     "Attendance Request": "hrms_custom.permissions.attendance_request.has_permission",
+    "Appraisal": "hrms_custom.permissions.appraisal.has_permission",
+    "PMS Goal Draft": "hrms_custom.permissions.pms_goal_draft.has_permission",
 }
 
 scheduler_events = {
@@ -245,7 +254,8 @@ scheduler_events = {
         ]
     },
     "daily": [
-        "hrms_custom.hrms_custom.utils.document_alerts.send_document_alerts"
+        "hrms_custom.hrms_custom.utils.document_alerts.send_document_alerts",
+        "hrms_custom.hrms_custom.utils.pms_notifications.send_pms_daily_reminders_and_results"
     ],
     "hourly": [
         "hrms_custom.tasks.auto_close_stale_checkins.execute",

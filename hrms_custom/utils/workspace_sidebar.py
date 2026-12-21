@@ -73,3 +73,35 @@ def sync_attendance_dashboard_and_sidebar():
 				frappe.clear_cache(doctype="Report")
 		except Exception as e:
 			frappe.log_error(str(e), "sync_attendance_dashboard_and_sidebar (report)")
+
+	# 4. Ensure Performance Workspace Sidebar includes PMS Goal Draft & Final KRA Report
+	if frappe.db.exists("Workspace Sidebar", "Performance"):
+		try:
+			perf_sb = frappe.get_doc("Workspace Sidebar", "Performance")
+			existing_links = {(item.link_type, item.link_to) for item in perf_sb.items}
+			added = False
+			for link_type, link_to, label, icon in (
+				("Page", "pms-appraisal", "PMS Appraisal", "layout-dashboard"),
+				("DocType", "PMS Goal Draft", "PMS Goal Draft", "edit"),
+				("Report", "Final KRA Report", "Final KRA Report", "file-spreadsheet"),
+			):
+				if (link_type, link_to) not in existing_links:
+					perf_sb.append(
+						"items",
+						{
+							"label": label,
+							"link_type": link_type,
+							"link_to": link_to,
+							"icon": icon,
+							"type": "Link",
+							"child": 0,
+							"collapsible": 1,
+						},
+					)
+					added = True
+			if added:
+				perf_sb.save(ignore_permissions=True)
+				frappe.db.commit()
+				frappe.clear_cache(doctype="Workspace Sidebar")
+		except Exception as e:
+			frappe.log_error(str(e), "sync_attendance_dashboard_and_sidebar (performance sidebar)")
