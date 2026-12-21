@@ -56,10 +56,18 @@ def send_for_esign(doc_name):
 		frappe.throw(_("Employee must have an Email or Phone Number for Leegality eSign."))
 
 	try:
+		company_name = getattr(doc, "company", "")
+		if company_name == "Corona Creative Solutions Private Limited":
+			print_format = "Employee Agreement - Corona"
+		elif company_name == "Anshul A Gupta & Associates":
+			print_format = "Employee Agreement - AAGA"
+		else:
+			print_format = "Employee Agreement - Print"
+
 		pdf_bytes = frappe.get_print(
 			"Employee Agreement",
 			doc.name,
-			("Employee Agreement - Corona" if getattr(doc, "company", "") == "Corona Creative Solutions Private Limited" else "Employee Agreement - Print"),
+			print_format,
 			as_pdf=True,
 		)
 		pdf_b64 = base64.b64encode(pdf_bytes).decode("utf-8")

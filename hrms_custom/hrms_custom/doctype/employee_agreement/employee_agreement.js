@@ -71,11 +71,17 @@ frappe.ui.form.on("Employee Agreement", {
 					window.open(frm.doc.signed_pdf, "_blank");
 					return;
 				}
+				const pf_name =
+					frm.doc.company === "Corona Creative Solutions Private Limited"
+						? "Employee Agreement - Corona"
+						: frm.doc.company === "Anshul A Gupta & Associates"
+						? "Employee Agreement - AAGA"
+						: "Employee Agreement - Print";
 				const url = frappe.urllib.get_full_url(
 					"/api/method/frappe.utils.print_format.download_pdf"
 					+ "?doctype=" + encodeURIComponent("Employee Agreement")
 					+ "&name=" + encodeURIComponent(frm.doc.name)
-					+ "&format=" + encodeURIComponent(frm.doc.company === "Corona Creative Solutions Private Limited" ? "Employee Agreement - Corona" : "Employee Agreement - Print")
+					+ "&format=" + encodeURIComponent(pf_name)
 					+ "&no_letterhead=0"
 					+ "&pdf_generator=chrome"
 				);
@@ -647,10 +653,15 @@ function build_agreement_html(frm, ctx) {
 	const clean_roles = raw_roles.replace(/<[^>]*>/g, "").trim();
 	let roles_html = "";
 	if (clean_roles && clean_roles !== "." && clean_roles.length > 3) {
-		if (raw_roles.includes("<p") || raw_roles.includes("<div") || raw_roles.includes("<ul") || raw_roles.includes("<ol") || raw_roles.includes("<li")) {
-			roles_html = raw_roles;
+		if (raw_roles.includes("<ul") || raw_roles.includes("<ol") || raw_roles.includes("<li")) {
+			roles_html = `<div style="font-family:'Times New Roman', Times, serif; font-size:11pt; line-height:1.5; color:#111;">${raw_roles}</div>`;
 		} else {
-			roles_html = raw_roles.split("\n").filter(l => l.trim()).map(l => `<p style="text-align:justify; margin: 0 0 9pt 0;">${frappe.utils.escape_html(l.trim())}</p>`).join("");
+			const normalized = clean_roles.replace(/\s+(\d+\.\s+)/g, "\n$1");
+			roles_html = normalized
+				.split("\n")
+				.filter(l => l.trim())
+				.map(l => `<p style="font-family:'Times New Roman', Times, serif; font-size:11pt; text-align:justify; margin: 0 0 9pt 0;">${frappe.utils.escape_html(l.trim())}</p>`)
+				.join("");
 		}
 	} else {
 		roles_html = `
@@ -669,7 +680,7 @@ function build_agreement_html(frm, ctx) {
 		emp_sig_html = `<img src="${d.employee_signature_upload}" style="height:40px; object-fit:contain;"><br>`;
 	}
 
-	return `
+	const html = `
 	<style>
 		.ea-container {
 			background: #eef2f5;
@@ -989,17 +1000,23 @@ ${roles_html}
 
 <table class="ea-sig-table" style="width:100%; margin-top:25pt; border-collapse:collapse; border:none; font-size:11pt;">
   <tr>
-    <td style="width:50%; border:none; vertical-align:top; padding:8pt 10pt;">
-      <b>For and on behalf of the COMPANY:</b><br><br>
-      ${sig_img ? `<img src="${sig_img}" style="height:42px; object-fit:contain;"><br>` : `<div style="height:42px;"></div>`}
+    <td style="width:50%; border:none; vertical-align:top; padding:4pt 10pt;">
+      <b>For and on behalf of the COMPANY:</b>
+    </td>
+    <td style="width:50%; border:none; vertical-align:top; padding:4pt 10pt;">
+      <b>EMPLOYEE:</b>
+    </td>
+  </tr>
+  <tr>
+    <td style="width:50%; border:none; vertical-align:top; padding:4pt 10pt;">
+      ${sig_img ? `<div style="height:42px; display:flex; align-items:flex-end;"><img src="${sig_img}" style="height:42px; object-fit:contain;"></div>` : `<div style="height:42px;"></div>`}
       _______________________________<br>
       <b>Authorised Signatory</b><br>
       ${sig_name !== "____" ? sig_name + "<br>" : ""}
       ${sig_desig !== "____" ? sig_desig : ""}
     </td>
-    <td style="width:50%; border:none; vertical-align:top; padding:8pt 10pt;">
-      <b>EMPLOYEE:</b><br><br>
-      ${emp_sig_html}
+    <td style="width:50%; border:none; vertical-align:top; padding:4pt 10pt;">
+      <div style="height:42px; display:flex; align-items:flex-end;">${emp_sig_html}</div>
       _______________________________<br>
       <b>${employee_name}</b><br>
       Date: ${execution_date}<br>
@@ -1012,4 +1029,28 @@ ${roles_html}
 
 	</div>
 	`;
+	if (d.company === "Anshul A Gupta & Associates") {
+		return html
+			.replace(
+				`<b>${company_name}</b>, a company incorporated under the <b>Companies Act, 2013</b>, having its registered office at ${company_address} and having PAN <b>${company_pan}</b> (hereinafter referred to as the "<b>Company</b>" or "<b>Employer</b>", which expression shall, unless the context otherwise requires, include its successors and permitted assigns);`,
+				`<b>Anshul A Gupta</b>, sole proprietor carrying on business under the name and style of "<b>${company_name}</b>", having his principal place of business at ${company_address} and having PAN <b>${company_pan}</b> (hereinafter referred to as the "<b>Employer</b>" or the "<b>Proprietor</b>", as the context requires);`
+			)
+			.replace(
+				'(b) <b>"Board"</b> means the board of directors of the Company or any duly authorised committee thereof;',
+				'(b) <b>"Proprietor"</b> means Anshul A Gupta, the sole proprietor carrying on business under the name and style of "Anshul A Gupta &amp; Associates";'
+			)
+			.replace("<b>7. COMPANY POLICIES</b>", "<b>7. PROPRIETOR POLICIES</b>")
+			.replace("by the Board or management from time to time.", "by the Employer from time to time.")
+			.replace("unless expressly authorised in writing by the Board.", "unless expressly authorised in writing by the Proprietor.")
+			.replace("without the prior written approval of the Board.", "without the prior written approval of the Proprietor.")
+			.replace("instructions from the Board or authorised officers;", "instructions from the Proprietor or authorised officers;")
+			.replace("including its employees, directors and officers, or that may disparage or reflect negatively on the Company or its goodwill", "including its employees and authorised representatives, or that may disparage or reflect negatively on the Employer or its goodwill")
+			.replace("indemnify and hold harmless the Company, its directors, officers, employees and agents", "indemnify and hold harmless the Employer, its employees and authorised representatives")
+			.replace("<b>For and on behalf of the COMPANY:</b>", `<b>For and on behalf of ${company_name.toUpperCase()}</b><br>(A Sole Proprietorship Concern)`)
+			.replace("<b>Authorised Signatory</b><br>", "<b>Authorised Signatory</b><br>(acting under authority of Anshul A Gupta, Proprietor)<br>")
+			.replace(/Company's/g, "Employer's")
+			.replace(/the Company/g, "the Employer")
+			.replace(/The Company/g, "The Employer");
+	}
+	return html;
 }
