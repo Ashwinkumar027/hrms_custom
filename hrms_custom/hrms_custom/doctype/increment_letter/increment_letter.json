@@ -191,6 +191,7 @@
    "read_only": 1
   }
  ],
+ "allow_import": 1,
  "is_submittable": 1,
  "links": [],
  "modified": "2026-12-14 10:26:00.000000",

@@ -134,3 +134,19 @@ def send_and_store_increment_letter(doc_name):
 		"mail_sent": doc.mail_sent,
 		"stored_pdf": doc.stored_pdf,
 	}
+
+
+@frappe.whitelist()
+def bulk_send_and_store_increment_letters(names):
+	if isinstance(names, str):
+		names = frappe.parse_json(names)
+	sent, skipped = 0, []
+	for name in names or []:
+		doc = frappe.get_doc("Increment Letter", name)
+		doc.check_permission("read")
+		if doc.docstatus != 1:
+			skipped.append(f"{name} (not submitted)")
+			continue
+		doc.send_increment_letter_mail()
+		sent += 1
+	return {"sent": sent, "skipped": skipped}

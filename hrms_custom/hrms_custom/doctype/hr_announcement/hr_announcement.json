@@ -103,6 +103,7 @@
    "label": "Attachment (Optional)"
   }
  ],
+ "allow_import": 1,
  "links": [],
  "modified": "2026-12-14 14:55:00.000000",
  "modified_by": "Administrator",
