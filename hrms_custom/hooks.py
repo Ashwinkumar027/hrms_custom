@@ -218,6 +218,11 @@ permission_query_conditions = {
     "Attendance": "hrms_custom.permissions.attendance.get_permission_query_conditions",
     "Employee Agreement": "hrms_custom.permissions.employee_agreement.get_permission_query_conditions",
     "Compensatory Leave Request": "hrms_custom.permissions.compensatory_leave_request.get_permission_query_conditions",
+    "Job Requisition": "hrms_custom.permissions.recruitment.job_requisition_query",
+    "Job Opening": "hrms_custom.permissions.recruitment.job_opening_query",
+    "Job Offer": "hrms_custom.permissions.recruitment.job_offer_query",
+    "Appointment Letter": "hrms_custom.permissions.recruitment.appointment_letter_query",
+    "Staffing Plan": "hrms_custom.permissions.recruitment.staffing_plan_query",
 }
 
 has_permission = {
@@ -226,6 +231,11 @@ has_permission = {
     "Compensatory Leave Request": "hrms_custom.permissions.compensatory_leave_request.has_permission",
     "Attendance": "hrms_custom.permissions.attendance.has_permission",
     "Attendance Request": "hrms_custom.permissions.attendance_request.has_permission",
+    "Job Requisition": "hrms_custom.permissions.recruitment.has_permission",
+    "Job Opening": "hrms_custom.permissions.recruitment.has_permission",
+    "Job Offer": "hrms_custom.permissions.recruitment.has_permission",
+    "Appointment Letter": "hrms_custom.permissions.recruitment.has_permission",
+    "Staffing Plan": "hrms_custom.permissions.recruitment.has_permission",
 }
 
 scheduler_events = {
