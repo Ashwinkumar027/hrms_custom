@@ -75,17 +75,7 @@ def evaluate_cycle(employee, cycle_start, cycle_end, apply=False):
         fields=["from_date", "to_date"],
     )
 
-    on_duty_requests = frappe.get_all(
-        "Attendance Request",
-        filters={
-            "employee": employee,
-            "docstatus": 1,
-            "reason": "On Duty",
-            "from_date": ["<=", end_date],
-            "to_date": [">=", start_date],
-        },
-        fields=["from_date", "to_date", "custom_from_time", "custom_to_time"],
-    )
+    on_duty_requests = get_approved_on_duty_requests(employee, start_date, end_date)
 
     shift_enabled_cache = {}
     shift_hl_cache = {}
@@ -136,7 +126,18 @@ def evaluate_cycle(employee, cycle_start, cycle_end, apply=False):
             getdate(req.from_date) <= att_date <= getdate(req.to_date)
             for req in approved_regularizations
         )
-        is_excused = bool(is_covered_by_full_day_reg or cint(att.custom_permission_regularized))
+        # Legacy pre-bc642ba full-day On Duty requests have no From/To Time; keep them excused.
+        is_covered_by_legacy_on_duty = any(
+            not cint(req.get("half_day"))
+            and (not req.get("custom_from_time") or not req.get("custom_to_time"))
+            and getdate(req.from_date) <= att_date <= getdate(req.to_date)
+            for req in on_duty_requests
+        )
+        is_excused = bool(
+            is_covered_by_full_day_reg
+            or is_covered_by_legacy_on_duty
+            or cint(att.custom_permission_regularized)
+        )
 
         minutes_late = _compute_minutes_late(att, shift_cfg, on_duty_requests)
 
@@ -276,6 +277,21 @@ def evaluate_cycle(employee, cycle_start, cycle_end, apply=False):
         )
 
     return results
+
+
+def get_approved_on_duty_requests(employee, start_date, end_date):
+    """Return submitted On Duty Attendance Requests overlapping [start_date, end_date]."""
+    return frappe.get_all(
+        "Attendance Request",
+        filters={
+            "employee": employee,
+            "docstatus": 1,
+            "reason": "On Duty",
+            "from_date": ["<=", end_date],
+            "to_date": [">=", start_date],
+        },
+        fields=["from_date", "to_date", "half_day", "custom_from_time", "custom_to_time"],
+    )
 
 
 def _compute_minutes_late(att, shift_cfg, on_duty_requests=None):

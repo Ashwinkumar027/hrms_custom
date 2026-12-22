@@ -63,6 +63,7 @@ def execute():
 
 
 def _close_if_window_passed(log, commit=True):
+    log = frappe._dict(log)
     shift = frappe.db.get_value(
         "Shift Type",
         log.shift,
@@ -70,7 +71,7 @@ def _close_if_window_passed(log, commit=True):
         as_dict=True,
     )
     if not shift:
-        return
+        return None
 
     cutoff = compute_shift_checkout_cutoff(
         log.time,
@@ -80,10 +81,10 @@ def _close_if_window_passed(log, commit=True):
     )
 
     if now_datetime() <= cutoff:
-        return
+        return None
 
     if frappe.db.get_value("Employee", log.employee, "status") != "Active":
-        return
+        return None
 
     # Serialize concurrent cron & PWA sync auto-close attempts per employee
     frappe.db.sql("SELECT name FROM `tabEmployee` WHERE name = %s FOR UPDATE", (log.employee,))
@@ -98,36 +99,60 @@ def _close_if_window_passed(log, commit=True):
         },
     )
     if has_out:
-        return
+        return None
 
     if frappe.db.exists("Employee Checkin", {
         "employee": log.employee,
         "time": cutoff,
         "custom_auto_closed": 1,
     }):
-        return
+        return None
 
+    att_date = getdate(log.get("shift_start") or log.time)
     out_doc = frappe.new_doc("Employee Checkin")
     out_doc.employee = log.employee
     out_doc.log_type = "OUT"
     out_doc.time = cutoff
     out_doc.shift = log.shift
+    if log.get("shift_start"):
+        out_doc.shift_start = log.get("shift_start")
     out_doc.custom_auto_closed = 1
     out_doc.skip_auto_attendance = 0
-    # Link to existing Attendance if Auto Attendance already ran for this shift date
+    # Link to existing Attendance after insert (stock validate_time_change rejects
+    # inserting a new Employee Checkin with `attendance` pre-populated).
     existing_att = frappe.db.get_value(
         "Attendance",
         {
             "employee": log.employee,
-            "attendance_date": getdate(log.get("shift_start") or log.time),
+            "attendance_date": att_date,
             "docstatus": 1,
         },
         "name",
     )
-    if existing_att:
-        out_doc.attendance = existing_att
     out_doc.flags.ignore_permissions = True
     out_doc.insert()
 
+    if existing_att:
+        frappe.db.set_value(
+            "Employee Checkin",
+            out_doc.name,
+            "attendance",
+            existing_att,
+            update_modified=False,
+        )
+        out_doc.attendance = existing_att
+
+        from hrms_custom.hrms_custom.utils.force_absent_missing_checkout import (
+            reconcile_missing_checkout_for_employee_date,
+        )
+
+        reconcile_missing_checkout_for_employee_date(
+            log.employee,
+            att_date,
+            attendance_name=existing_att,
+            commit=False,
+        )
+
     if commit:
         frappe.db.commit()
+    return out_doc

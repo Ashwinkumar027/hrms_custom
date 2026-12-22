@@ -404,6 +404,9 @@ def _build_checkin_log_data(employee, date_obj):
             "custom_permission_hours",
         ],
     )
+    from hrms_custom.overrides.attendance_request import _get_permission_reason_names
+
+    perm_reasons_low = {r.strip().lower() for r in _get_permission_reason_names()} or {"late in", "early out"}
     seen_ar = set()
     for ar in ar_rows:
         wf_state = (ar.workflow_state or "").strip()
@@ -411,7 +414,7 @@ def _build_checkin_log_data(employee, date_obj):
             continue
         seen_ar.add(ar.name)
         reason_low = (ar.reason or "").strip().lower()
-        is_perm = reason_low in ("late in", "early out")
+        is_perm = reason_low in perm_reasons_low
         f_time = _fmt_hms(ar.custom_permission_from_time if is_perm else ar.custom_from_time)
         t_time = _fmt_hms(ar.custom_permission_to_time if is_perm else ar.custom_to_time)
         req_hrs = flt(ar.custom_permission_hours) if is_perm else _time_diff_hours(f_time, t_time, date_obj, is_night)

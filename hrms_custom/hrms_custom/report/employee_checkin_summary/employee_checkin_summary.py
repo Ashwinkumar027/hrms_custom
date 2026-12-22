@@ -401,9 +401,29 @@ def get_data(filters):
 
 
 def _compute_arrival_status(first_in, log_date, shift, shift_meta, att, approved_reason):
-    if att and cint(att.custom_permission_regularized) == 1 and (att.custom_permission_type or "").lower() == "late in":
+    reason_low = (approved_reason or "").strip().lower()
+    is_att_penalized_half_day = bool(
+        att
+        and att.status == "Half Day"
+        and (cint(att.custom_late_lop_applied) == 1 or cint(att.custom_absent_due_to_missing_checkout) == 1)
+    )
+    if reason_low in ("regularization", "on duty"):
+        if not (att and att.status == "Absent") and not is_att_penalized_half_day:
+            return "Regularized"
+    elif reason_low == "work from home":
+        if not (
+            att
+            and (
+                att.status == "Absent"
+                or is_att_penalized_half_day
+                or cint(att.custom_late_lop_applied) == 1
+                or cint(att.custom_late_grace_used) == 1
+            )
+        ):
+            return "Regularized"
+    if att and att.status != "Absent" and cint(att.custom_permission_regularized) == 1 and (att.custom_permission_type or "").lower() == "late in" and first_in:
         return "Regularized"
-    if (approved_reason or "").strip().lower() in ("regularization", "late in", "on duty", "work from home"):
+    if reason_low == "late in" and first_in and (not att or (att.status != "Absent" and not is_att_penalized_half_day)):
         return "Regularized"
 
     if not first_in:

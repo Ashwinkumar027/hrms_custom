@@ -6,7 +6,7 @@ from datetime import datetime, timedelta
 import frappe
 from frappe import _
 from frappe.model.workflow import WorkflowPermissionError, apply_workflow
-from frappe.utils import cint, flt, format_date, get_datetime, getdate, today
+from frappe.utils import add_days, cint, flt, format_date, get_datetime, getdate, today
 from werkzeug.wrappers import Response
 
 from hrms_custom.api.attendance_report import (
@@ -498,21 +498,34 @@ def get_team_requests_unified(
             ar_emps = list({r.employee for r in ar_rows if r.employee})
             ar_dates = list({str(getdate(r.from_date)) for r in ar_rows if r.from_date})
             if ar_emps and ar_dates:
+                next_dates = sorted({str(add_days(getdate(d), 1)) for d in ar_dates})
+                all_ck_dates = sorted(set(ar_dates) | set(next_dates))
+                ar_date_set = set(ar_dates)
                 emp_ph = ", ".join(["%s"] * len(ar_emps))
-                date_ph = ", ".join(["%s"] * len(ar_dates))
+                date_ph = ", ".join(["%s"] * len(all_ck_dates))
                 ck_rows = frappe.db.sql(
                     f"""
-                    SELECT employee, log_type, time, custom_auto_closed
+                    SELECT employee, log_type, time, custom_auto_closed, shift_start
                     FROM `tabEmployee Checkin`
                     WHERE employee IN ({emp_ph})
                       AND DATE(time) IN ({date_ph})
                     ORDER BY time ASC, creation ASC
                     """,
-                    tuple(ar_emps + ar_dates),
+                    tuple(ar_emps + all_ck_dates),
                     as_dict=True,
                 )
                 for ck in ck_rows:
-                    ck_key = (ck.employee, str(getdate(ck.time)))
+                    if ck.get("shift_start"):
+                        ck_date_str = str(getdate(ck.shift_start))
+                    else:
+                        ck_time_date = str(getdate(ck.time))
+                        if ck.log_type == "OUT" and ck_time_date not in ar_date_set:
+                            ck_date_str = str(add_days(getdate(ck.time), -1))
+                        else:
+                            ck_date_str = ck_time_date
+                    if ck_date_str not in ar_date_set:
+                        continue
+                    ck_key = (ck.employee, ck_date_str)
                     checkins_by_emp_date.setdefault(ck_key, []).append(ck)
 
         from_to_reasons, permission_reasons = _get_time_coverage_reason_sets()
@@ -648,7 +661,7 @@ def get_team_requests_unified(
                 "is_pending": bool(r.docstatus == 0 and eff_status not in ("Rejected", "Cancelled", "Approved")),
                 "leave_balance": None,
                 "insufficient_balance": False,
-                "applied_on_label": _fmt_applied_on(r.posting_date or r.creation),
+                "applied_on_label": _fmt_applied_on(r.creation),
                 "modified": str(r.modified),
                 "creation": str(r.creation),
                 "reason_text": r.reason or "",
@@ -862,7 +875,7 @@ def _compute_day_late_status(date_obj, data: dict, shift_info: dict | None) -> s
         frappe.db.get_value(
             "Attendance",
             att_name,
-            ["custom_late_grace_used", "custom_late_lop_applied", "custom_permission_regularized", "custom_permission_type"],
+            ["status", "custom_late_grace_used", "custom_late_lop_applied", "custom_absent_due_to_missing_checkout", "custom_permission_regularized", "custom_permission_type"],
             as_dict=True,
         )
         if att_name
@@ -892,9 +905,34 @@ def _compute_day_late_status(date_obj, data: dict, shift_info: dict | None) -> s
             if shift_info.get("is_night") and lop_dt < start_dt:
                 lop_dt += timedelta(days=1)
 
-    if att and cint(att.custom_permission_regularized) == 1 and (att.custom_permission_type or "").strip().lower() == "late in":
+    approved_reasons = {
+        (r.get("reason") or "").strip().lower()
+        for r in (data.get("requests") or [])
+        if r.get("status") == "Approved"
+    }
+    is_att_penalized_half_day = bool(
+        att
+        and att.status == "Half Day"
+        and (cint(att.custom_late_lop_applied) == 1 or cint(att.custom_absent_due_to_missing_checkout) == 1)
+    )
+    if (approved_reasons & {"regularization", "on duty"}) and not (att and att.status == "Absent") and not is_att_penalized_half_day:
         return "Regularized"
-    if any(r.get("status") == "Approved" and (r.get("reason") or "").strip().lower() in ("regularization", "late in", "on duty", "work from home") for r in (data.get("requests") or [])):
+    if (
+        "work from home" in approved_reasons
+        and not (
+            att
+            and (
+                att.status == "Absent"
+                or is_att_penalized_half_day
+                or cint(att.custom_late_lop_applied) == 1
+                or cint(att.custom_late_grace_used) == 1
+            )
+        )
+    ):
+        return "Regularized"
+    if att and att.status != "Absent" and cint(att.custom_permission_regularized) == 1 and (att.custom_permission_type or "").strip().lower() == "late in" and first_in:
+        return "Regularized"
+    if "late in" in approved_reasons and first_in and (not att or (att.status != "Absent" and not is_att_penalized_half_day)):
         return "Regularized"
     if att and cint(att.custom_late_lop_applied) == 1:
         if in_dt and lop_dt and in_dt >= lop_dt:
@@ -1039,12 +1077,33 @@ def get_my_attendance_cycle_summary(ref_date: str | None = None):
             "half_day_status",
             "leave_type",
             "in_time",
+            "attendance_request",
+            "custom_attendance_request",
             "custom_late_grace_used",
             "custom_late_lop_applied",
             "custom_absent_due_to_missing_checkout",
         ],
     )
     att_by_date = {getdate(a.attendance_date): a for a in attendances}
+    linked_ar_names = sorted({
+        n
+        for a in attendances
+        if a.status == "Half Day" and cint(a.custom_absent_due_to_missing_checkout) == 1
+        for n in (a.get("custom_attendance_request"), a.get("attendance_request"))
+        if n
+    })
+    approved_reg_od_ars = set()
+    if linked_ar_names:
+        for ar_name in frappe.get_all(
+            "Attendance Request",
+            filters={
+                "name": ["in", linked_ar_names],
+                "docstatus": 1,
+                "reason": ["in", ["Regularization", "On Duty"]],
+            },
+            pluck="name",
+        ):
+            approved_reg_od_ars.add(ar_name)
 
     lwp_types = set(
         frappe.get_all("Leave Type", filters={"is_lwp": 1}, pluck="name")
@@ -1128,7 +1187,9 @@ def get_my_attendance_cycle_summary(ref_date: str | None = None):
             else:
                 exceeded_grace_count += 1
 
-        if is_missing_co and att.status == "Half Day":
+        linked_ar = att.get("custom_attendance_request") or att.get("attendance_request")
+        is_reg_od_half_day = linked_ar in approved_reg_od_ars
+        if is_missing_co and att.status == "Half Day" and not is_reg_od_half_day:
             missing_checkout_lop_count += 1
 
         # Classify strictly: paid Half-Day leave with 0 LOP goes to 'leave', never 'lop'
@@ -1304,9 +1365,18 @@ def get_my_rejection_reasons() -> dict:
 
     owned_names: set[str] = set()
     for dt in ("Leave Application", "Attendance Request", "Compensatory Leave Request"):
+        meta = frappe.get_meta(dt)
+        or_filters = []
+        if meta.has_field("workflow_state"):
+            or_filters.append(["workflow_state", "=", "Rejected"])
+        if meta.has_field("status"):
+            or_filters.append(["status", "=", "Rejected"])
+        if meta.has_field("custom_status"):
+            or_filters.append(["custom_status", "=", "Rejected"])
         for n in frappe.get_all(
             dt,
             filters={"employee": current_employee},
+            or_filters=or_filters or None,
             pluck="name",
             limit=200,
             order_by="modified desc",
@@ -1325,7 +1395,7 @@ def get_my_rejection_reasons() -> dict:
             },
             fields=["reference_name", "content"],
             order_by="creation desc",
-            limit=200,
+            limit=500,
         )
         for c in comments:
             if c.reference_name in by_docname:

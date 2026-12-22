@@ -1,7 +1,11 @@
 import frappe
 from frappe.utils import add_days, cint, format_time, getdate, today
 
-from hrms_custom.hrms_custom.utils.late_lop_engine import _compute_minutes_late, get_current_cycle_dates
+from hrms_custom.hrms_custom.utils.late_lop_engine import (
+    _compute_minutes_late,
+    get_approved_on_duty_requests,
+    get_current_cycle_dates,
+)
 from hrms_custom.hrms_custom.utils.late_lop_processor import _get_shift_config
 from hrms_custom.utils.email_utils import get_hr_sender
 
@@ -93,7 +97,8 @@ def send_grace_lop_emails(attendance_date=None, employee=None, dry_run=False):
         shift_cfg = _get_shift_config(att.shift, att.employee, target_date)
         max_grace = cint(shift_cfg.grace_days) if shift_cfg else 5
         grace_time_limit = cint(shift_cfg.grace_time_limit) if shift_cfg else 0
-        minutes_late = _compute_minutes_late(att, shift_cfg) if shift_cfg else None
+        on_duty_requests = get_approved_on_duty_requests(att.employee, target_date, target_date)
+        minutes_late = _compute_minutes_late(att, shift_cfg, on_duty_requests) if shift_cfg else None
 
         grace_dates = frappe.get_all(
             "Attendance",

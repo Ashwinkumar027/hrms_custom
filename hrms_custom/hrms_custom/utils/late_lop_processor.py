@@ -2,7 +2,10 @@ from datetime import date
 import frappe
 from frappe.utils import getdate, get_datetime, nowdate, cint, add_days, add_months
 
-from hrms_custom.hrms_custom.utils.attendance_request_guard import has_full_day_request
+from hrms_custom.hrms_custom.utils.attendance_request_guard import (
+    get_default_lwp_leave_type,
+    has_full_day_request,
+)
 
 DEFAULT_GRACE_DAYS       = 5
 DEFAULT_GRACE_TIME_LIMIT = 45   # minutes after shift start; used only if not configured on Shift Type
@@ -223,12 +226,13 @@ def _get_minutes_late(att, shift_cfg):
 
 def _mark_half_day_lop(att_name, att_date, employee):
     """Directly update attendance to Half Day LOP — no Leave Application conflict."""
+    lwp_type = get_default_lwp_leave_type()
     frappe.db.set_value(
         "Attendance",
         att_name,
         {
             "status"    : "Half Day",
-            "leave_type": LOP_LEAVE_TYPE,
+            "leave_type": lwp_type,
         },
         update_modified=False,
     )
@@ -237,8 +241,9 @@ def _mark_half_day_lop(att_name, att_date, employee):
 
 def _already_lop(att_name):
     """Check if already marked as LOP to ensure idempotency."""
+    lwp_type = get_default_lwp_leave_type()
     status = frappe.db.get_value("Attendance", att_name, ["status", "leave_type"], as_dict=True)
-    return status and status.status == "Half Day" and status.leave_type == LOP_LEAVE_TYPE
+    return status and status.status == "Half Day" and status.leave_type in (lwp_type, LOP_LEAVE_TYPE)
 
 
 def _get_completed_period(today=None):

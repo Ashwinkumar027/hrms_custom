@@ -7,7 +7,7 @@ from frappe.utils import getdate
 
 
 @frappe.whitelist()
-def get_allocated_reasons(employee=None, as_dict=False):
+def get_allocated_reasons(employee=None, as_dict=False, reference_date=None):
 	"""
 	Shared allocation resolution function used by both Desk and PWA.
 	Resolves active Attendance Reason records allocated to an employee based on
@@ -56,7 +56,7 @@ def get_allocated_reasons(employee=None, as_dict=False):
 	if not emp_doc:
 		return []
 
-	today = getdate(frappe.utils.today())
+	today = getdate(reference_date) if reference_date else getdate(frappe.utils.today())
 
 	# Fetch all submitted allocations for this company
 	# Hierarchy precedence: Employee > Department > Company
@@ -149,7 +149,10 @@ def attendance_reason_query(doctype, txt, searchfield, start, page_len, filters)
 	Uses get_allocated_reasons to return only the reasons allocated to the employee.
 	"""
 	employee = (filters or {}).get("employee")
-	allocated_reason_names = get_allocated_reasons(employee=employee, as_dict=False)
+	reference_date = (filters or {}).get("reference_date") or (filters or {}).get("from_date")
+	allocated_reason_names = get_allocated_reasons(
+		employee=employee, as_dict=False, reference_date=reference_date
+	)
 
 	if not allocated_reason_names:
 		return []

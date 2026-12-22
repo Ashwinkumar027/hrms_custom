@@ -85,6 +85,10 @@ def send_missing_attendance_emails(attendance_date=None, dry_run=False, employee
             result["skipped"] += 1
             continue
 
+        if _has_active_attendance_request(employee.name, attendance_date):
+            result["skipped"] += 1
+            continue
+
         if _is_regular_holiday(employee, attendance_date):
             result["skipped"] += 1
             continue
@@ -264,6 +268,32 @@ def _has_approved_leave(employee, attendance_date):
             "status": "Approved",
             "docstatus": 1,
         },
+    )
+
+
+def _has_active_attendance_request(employee, attendance_date):
+    """True if an approved or pending non-permission Attendance Request covers attendance_date."""
+    from hrms_custom.overrides.attendance_request import _get_permission_reason_names
+
+    perm_reasons = _get_permission_reason_names()
+    filters = {
+        "employee": employee,
+        "from_date": ["<=", attendance_date],
+        "to_date": [">=", attendance_date],
+        "docstatus": ["in", [0, 1]],
+    }
+    if perm_reasons:
+        filters["reason"] = ["not in", perm_reasons]
+
+    rows = frappe.get_all(
+        "Attendance Request",
+        filters=filters,
+        fields=["docstatus", "workflow_state"],
+        limit=10,
+    )
+    return any(
+        r.docstatus == 1 or (r.workflow_state or "").strip() not in ("Rejected", "Cancelled")
+        for r in rows
     )
 
 

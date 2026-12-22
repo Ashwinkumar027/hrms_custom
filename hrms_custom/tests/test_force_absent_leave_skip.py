@@ -453,3 +453,309 @@ class TestForceAbsentLeaveSkip(IntegrationTestCase):
             "2026-01-01 00:00:00",
             f"Expected modified > 2026-01-01 00:00:00, got {att.modified}",
         )
+
+
+class TestMissingCheckoutInlineReconciliation(IntegrationTestCase):
+    """Verify missing-checkout check-ins converge directly to Half Day LOP in one pass."""
+
+    SHIFT_STANDARD = "_Test Inline MC Shift"
+    SHIFT_ZERO = "_Test Inline MC Zero Shift"
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        frappe.set_user("Administrator")
+        cls.company = "_Test Inline MC Company"
+        if not frappe.db.exists("Company", cls.company):
+            frappe.get_doc({
+                "doctype": "Company",
+                "company_name": cls.company,
+                "abbr": "_TIMC",
+                "default_currency": "INR",
+                "country": "India",
+            }).insert(ignore_permissions=True)
+
+        cls.holiday_list = "_Test Inline MC Holidays"
+        if not frappe.db.exists("Holiday List", cls.holiday_list):
+            frappe.get_doc({
+                "doctype": "Holiday List",
+                "holiday_list_name": cls.holiday_list,
+                "from_date": "2026-01-01",
+                "to_date": "2026-12-31",
+                "country": "India",
+            }).insert(ignore_permissions=True)
+
+        for shift_name, absent_th, half_th in (
+            (cls.SHIFT_STANDARD, 2.0, 8.0),
+            (cls.SHIFT_ZERO, 0.0, 0.0),
+        ):
+            if not frappe.db.exists("Shift Type", shift_name):
+                frappe.get_doc({
+                    "doctype": "Shift Type",
+                    "name": shift_name,
+                    "shift_type_name": shift_name,
+                    "start_time": "09:00:00",
+                    "end_time": "18:00:00",
+                    "enable_auto_attendance": 1,
+                    "working_hours_calculation_based_on": "First Check-in and Last Check-out",
+                    "working_hours_threshold_for_absent": absent_th,
+                    "working_hours_threshold_for_half_day": half_th,
+                    "begin_check_in_before_shift_start_time": 120,
+                    "allow_check_out_after_shift_end_time": 330,
+                    "holiday_list": cls.holiday_list,
+                }).insert(ignore_permissions=True)
+
+        emp_id = "_Test Inline MC Emp"
+        existing = frappe.db.get_value("Employee", {"employee_number": emp_id}, "name")
+        if existing:
+            cls.emp = existing
+        else:
+            cls.emp = frappe.get_doc({
+                "doctype": "Employee",
+                "employee": emp_id,
+                "employee_number": emp_id,
+                "first_name": "InlineMC",
+                "last_name": "Tester",
+                "company": cls.company,
+                "status": "Active",
+                "date_of_joining": "2026-01-01",
+                "date_of_birth": "1992-01-01",
+                "gender": "Male",
+                "ctc": 500000,
+                "custom_roles_responsibilities": "Test Role",
+                "holiday_list": cls.holiday_list,
+            }).insert(ignore_permissions=True, ignore_mandatory=True).name
+
+        frappe.db.commit()
+
+    @classmethod
+    def tearDownClass(cls):
+        frappe.set_user("Administrator")
+        for ck in frappe.get_all("Employee Checkin", filters={"employee": cls.emp}, pluck="name"):
+            frappe.db.set_value("Employee Checkin", ck, "attendance", None, update_modified=False)
+        for att in frappe.get_all("Attendance", filters={"employee": cls.emp}, pluck="name"):
+            doc = frappe.get_doc("Attendance", att)
+            if doc.docstatus == 1:
+                doc.cancel()
+            doc.delete(force=True)
+        for ck in frappe.get_all("Employee Checkin", filters={"employee": cls.emp}, pluck="name"):
+            frappe.delete_doc("Employee Checkin", ck, force=True, ignore_permissions=True)
+        frappe.db.delete("Shift Assignment", {"employee": cls.emp})
+        frappe.delete_doc("Employee", cls.emp, force=True, ignore_permissions=True)
+        for shift_name in (cls.SHIFT_STANDARD, cls.SHIFT_ZERO):
+            if frappe.db.exists("Shift Type", shift_name):
+                frappe.delete_doc("Shift Type", shift_name, force=True, ignore_permissions=True)
+        if frappe.db.exists("Holiday List", cls.holiday_list):
+            frappe.delete_doc("Holiday List", cls.holiday_list, force=True, ignore_permissions=True)
+        if frappe.db.exists("Company", cls.company):
+            frappe.delete_doc("Company", cls.company, force=True, ignore_permissions=True)
+        frappe.db.commit()
+        super().tearDownClass()
+
+    def setUp(self):
+        super().setUp()
+        frappe.set_user("Administrator")
+
+    def _assign_shift(self, shift_name, att_date):
+        frappe.get_doc({
+            "doctype": "Shift Assignment",
+            "employee": self.emp,
+            "company": self.company,
+            "shift_type": shift_name,
+            "start_date": att_date,
+            "end_date": att_date,
+            "status": "Active",
+        }).insert(ignore_permissions=True).submit()
+
+    def _make_checkin(self, dt_val, log_type, shift_name, auto_closed=0, attendance=None, skip=0):
+        ck = frappe.get_doc({
+            "doctype": "Employee Checkin",
+            "employee": self.emp,
+            "time": dt_val,
+            "log_type": log_type,
+            "shift": shift_name,
+            "latitude": 13.0827,
+            "longitude": 80.2707,
+            "custom_auto_closed": auto_closed,
+            "skip_auto_attendance": skip,
+            "attendance": attendance,
+        })
+        ck.flags.ignore_permissions = True
+        ck.flags.ignore_validate = True
+        ck.insert()
+        return ck
+
+    def test_shift_process_unpaired_in_creates_half_day_lop_directly(self):
+        att_date = add_to_date(nowdate(), days=-3)
+        self._assign_shift(self.SHIFT_STANDARD, att_date)
+        in_dt = get_datetime(f"{att_date} 09:09:22")
+        ck_in = self._make_checkin(in_dt, "IN", self.SHIFT_STANDARD)
+
+        shift_doc = frappe.get_doc("Shift Type", self.SHIFT_STANDARD)
+        shift_doc._process([
+            frappe._dict({
+                "name": ck_in.name,
+                "employee": self.emp,
+                "log_type": "IN",
+                "time": ck_in.time,
+                "shift": self.SHIFT_STANDARD,
+                "shift_start": get_datetime(f"{att_date} 09:00:00"),
+                "shift_end": get_datetime(f"{att_date} 18:00:00"),
+                "shift_actual_start": get_datetime(f"{att_date} 07:00:00"),
+                "shift_actual_end": get_datetime(f"{att_date} 23:30:00"),
+                "overtime_type": None,
+            })
+        ])
+
+        att = frappe.db.get_value(
+            "Attendance",
+            {"employee": self.emp, "attendance_date": att_date, "docstatus": 1},
+            ["name", "status", "half_day_status", "leave_type", "custom_absent_due_to_missing_checkout", "in_time", "out_time"],
+            as_dict=True,
+        )
+        self.assertIsNotNone(att)
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.half_day_status, "Absent")
+        self.assertEqual(att.leave_type, "Loss of Pay")
+        self.assertEqual(att.custom_absent_due_to_missing_checkout, 1)
+        self.assertIsNotNone(att.in_time)
+        self.assertIsNotNone(att.out_time)
+
+        auto_out = frappe.db.get_value(
+            "Employee Checkin",
+            {"employee": self.emp, "log_type": "OUT", "custom_auto_closed": 1},
+            ["attendance", "skip_auto_attendance"],
+            as_dict=True,
+        )
+        self.assertIsNotNone(auto_out)
+        self.assertEqual(auto_out.attendance, att.name)
+        self.assertEqual(auto_out.skip_auto_attendance, 0)
+
+    def test_zero_threshold_shift_process_creates_half_day_lop_not_present(self):
+        att_date = add_to_date(nowdate(), days=-4)
+        self._assign_shift(self.SHIFT_ZERO, att_date)
+        in_dt = get_datetime(f"{att_date} 10:44:14")
+        ck_in = self._make_checkin(in_dt, "IN", self.SHIFT_ZERO)
+
+        shift_doc = frappe.get_doc("Shift Type", self.SHIFT_ZERO)
+        shift_doc._process([
+            frappe._dict({
+                "name": ck_in.name,
+                "employee": self.emp,
+                "log_type": "IN",
+                "time": ck_in.time,
+                "shift": self.SHIFT_ZERO,
+                "shift_start": get_datetime(f"{att_date} 09:00:00"),
+                "shift_end": get_datetime(f"{att_date} 18:00:00"),
+                "shift_actual_start": get_datetime(f"{att_date} 07:00:00"),
+                "shift_actual_end": get_datetime(f"{att_date} 23:30:00"),
+                "overtime_type": None,
+            })
+        ])
+
+        att = frappe.db.get_value(
+            "Attendance",
+            {"employee": self.emp, "attendance_date": att_date, "docstatus": 1},
+            ["status", "leave_type", "custom_absent_due_to_missing_checkout"],
+            as_dict=True,
+        )
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.leave_type, "Loss of Pay")
+        self.assertEqual(att.custom_absent_due_to_missing_checkout, 1)
+
+    def test_auto_close_reconciles_preexisting_absent_row_immediately(self):
+        from hrms_custom.tasks.auto_close_stale_checkins import _close_if_window_passed
+
+        att_date = add_to_date(nowdate(), days=-2)
+        self._assign_shift(self.SHIFT_STANDARD, att_date)
+        in_dt = get_datetime(f"{att_date} 09:09:22")
+
+        att = frappe.get_doc({
+            "doctype": "Attendance",
+            "employee": self.emp,
+            "attendance_date": att_date,
+            "status": "Absent",
+            "company": self.company,
+            "shift": self.SHIFT_STANDARD,
+            "in_time": in_dt,
+            "working_hours": 0.0,
+        })
+        att.flags.ignore_permissions = True
+        att.flags.ignore_validate = True
+        att.insert()
+        att.submit()
+
+        ck_in = self._make_checkin(in_dt, "IN", self.SHIFT_STANDARD, attendance=att.name)
+        _close_if_window_passed(
+            {
+                "name": ck_in.name,
+                "employee": self.emp,
+                "time": ck_in.time,
+                "shift": self.SHIFT_STANDARD,
+                "shift_start": get_datetime(f"{att_date} 09:00:00"),
+                "shift_actual_end": get_datetime(f"{att_date} 23:30:00"),
+            },
+            commit=False,
+        )
+
+        att.reload()
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.half_day_status, "Absent")
+        self.assertEqual(att.leave_type, "Loss of Pay")
+        self.assertEqual(att.custom_absent_due_to_missing_checkout, 1)
+        self.assertIsNotNone(att.out_time)
+
+    def test_force_absent_backfills_blank_in_and_skips_short_real_punch(self):
+        # 1) Unlinked Auto OUT + Absent with blank in_time -> backfills and becomes Half Day LOP
+        d1 = add_to_date(nowdate(), days=-5)
+        att_missing = frappe.get_doc({
+            "doctype": "Attendance",
+            "employee": self.emp,
+            "attendance_date": d1,
+            "status": "Absent",
+            "company": self.company,
+            "shift": self.SHIFT_STANDARD,
+        })
+        att_missing.flags.ignore_permissions = True
+        att_missing.flags.ignore_validate = True
+        att_missing.insert()
+        att_missing.submit()
+        ck_in1 = self._make_checkin(get_datetime(f"{d1} 09:10:00"), "IN", self.SHIFT_STANDARD)
+        ck_out1 = self._make_checkin(get_datetime(f"{d1} 23:30:00"), "OUT", self.SHIFT_STANDARD, auto_closed=1, skip=1)
+
+        # 2) Short real punch (1.39h, auto_closed=0) -> stays Absent
+        d2 = add_to_date(nowdate(), days=-6)
+        att_short = frappe.get_doc({
+            "doctype": "Attendance",
+            "employee": self.emp,
+            "attendance_date": d2,
+            "status": "Absent",
+            "company": self.company,
+            "shift": self.SHIFT_STANDARD,
+            "in_time": get_datetime(f"{d2} 16:37:00"),
+            "out_time": get_datetime(f"{d2} 18:00:00"),
+            "working_hours": 1.38,
+        })
+        att_short.flags.ignore_permissions = True
+        att_short.flags.ignore_validate = True
+        att_short.insert()
+        att_short.submit()
+        self._make_checkin(get_datetime(f"{d2} 16:37:00"), "IN", self.SHIFT_STANDARD, attendance=att_short.name)
+        self._make_checkin(get_datetime(f"{d2} 18:00:00"), "OUT", self.SHIFT_STANDARD, auto_closed=0, attendance=att_short.name)
+
+        force_absent_missing_checkout.execute()
+        att_missing.reload()
+        att_short.reload()
+        ck_in1.reload()
+        ck_out1.reload()
+
+        self.assertEqual(att_missing.status, "Half Day")
+        self.assertEqual(att_missing.leave_type, "Loss of Pay")
+        self.assertEqual(att_missing.custom_absent_due_to_missing_checkout, 1)
+        self.assertIsNotNone(att_missing.in_time)
+        self.assertIsNotNone(att_missing.out_time)
+        self.assertEqual(ck_in1.attendance, att_missing.name)
+        self.assertEqual(ck_out1.attendance, att_missing.name)
+
+        self.assertEqual(att_short.status, "Absent")
+        self.assertEqual(int(att_short.custom_absent_due_to_missing_checkout or 0), 0)

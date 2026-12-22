@@ -434,10 +434,12 @@ class TestStage1Integration(IntegrationTestCase):
         req2.cancel()
 
         att2 = frappe.get_doc("Attendance", att2_name)
-        # Observed Stage 1 behavior (unfixed gap): without custom_attendance_request set,
-        # _smart_cancel_attendance delegates to super().on_cancel() which cancels by stock attendance_request link.
-        self.assertEqual(att2.docstatus, 2)
+        # Fixed behavior: cancelling a Regularization linked to a Leave row preserves the Leave row
+        # and clears only the Attendance Request links instead of cancelling the Attendance.
+        self.assertEqual(att2.docstatus, 1)
         self.assertEqual(att2.leave_application, la2.name)
+        self.assertIsNone(att2.attendance_request)
+        self.assertIsNone(att2.custom_attendance_request)
 
     def test_I3_regularization_no_existing_row_cancels_created_row(self):
         """I3: Regularization on date with no existing Attendance creates row via super(), and cancel sets docstatus=2."""

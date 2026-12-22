@@ -253,9 +253,13 @@ def get_team_attendance_status(date=None):
             "from_date": ["<=", target_date],
             "to_date": [">=", target_date],
         },
-        fields=["employee", "reason"],
+        fields=["employee", "reason", "half_day", "half_day_date"],
     )
-    wfh_emp_set = {w.employee for w in wfh_requests}
+    wfh_emp_set = {
+        w.employee
+        for w in wfh_requests
+        if not (cint(w.half_day) and (not w.half_day_date or getdate(w.half_day_date) == target_date))
+    }
 
     def _is_holiday_or_wo(emp_obj):
         hlist = None

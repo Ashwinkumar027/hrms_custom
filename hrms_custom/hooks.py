@@ -282,10 +282,14 @@ doc_events = {
     },
     "Attendance": {
         "validate": "hrms_custom.hrms_custom.utils.attendance_lock.check_attendance_lock",
+        "on_submit": "hrms_custom.overrides.attendance_request.sync_approved_permission_to_attendance",
         "before_cancel": [
             "hrms_custom.hrms_custom.utils.attendance_lock.check_attendance_lock",
             "hrms_custom.overrides.compensatory_leave_request.check_approved_comp_off_before_attendance_cancel",
         ],
+    },
+    "Employee Checkin": {
+        "after_insert": "hrms_custom.overrides.attendance_request.sync_permission_window_from_checkin",
     },
     "Leave Application": {
         "validate": "hrms_custom.hrms_custom.utils.attendance_lock.check_leave_application_lock",

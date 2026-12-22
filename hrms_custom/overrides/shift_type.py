@@ -88,14 +88,97 @@ class CustomShiftType(ShiftType):
             return None, None
         return start_date, end_date
 
+    def _ensure_auto_closed_checkouts(self, logs):
+        """Auto-close open post-cutoff IN punches before super()._process(logs) runs
+        so Auto Attendance never creates Absent/Present before auto_close runs."""
+        if not logs or frappe.db.get_single_value("HR Settings", "custom_disable_checkout_window_guard"):
+            return logs
+
+        from hrms_custom.tasks.auto_close_stale_checkins import _close_if_window_passed
+
+        groups = {}
+        for log in logs:
+            emp = log.get("employee")
+            log_time = log.get("time")
+            log_type = log.get("log_type")
+            if not emp or not log_time or log_type not in ("IN", "OUT"):
+                continue
+            shift_key = log.get("shift_start") or getdate(log_time)
+            groups.setdefault((emp, shift_key), []).append(log)
+
+        added = []
+        for (_emp, _shift_key), group_logs in groups.items():
+            has_out = any(g.get("log_type") == "OUT" for g in group_logs)
+            if has_out:
+                continue
+            real_ins = [
+                g for g in group_logs
+                if g.get("log_type") == "IN" and not cint(g.get("custom_auto_closed"))
+            ]
+            if not real_ins:
+                continue
+            latest_in = max(real_ins, key=lambda g: get_datetime(g.get("time")))
+            if not latest_in.get("shift"):
+                latest_in = frappe._dict(latest_in)
+                latest_in["shift"] = self.name
+            out_doc = _close_if_window_passed(latest_in, commit=False)
+            if out_doc and not out_doc.get("attendance"):
+                added.append(
+                    frappe._dict(
+                        {
+                            "name": out_doc.name,
+                            "employee": out_doc.employee,
+                            "log_type": out_doc.log_type,
+                            "time": get_datetime(out_doc.time),
+                            "shift": out_doc.shift or self.name,
+                            "shift_start": out_doc.shift_start or latest_in.get("shift_start"),
+                            "shift_end": out_doc.shift_end or latest_in.get("shift_end"),
+                            "shift_actual_start": out_doc.shift_actual_start or latest_in.get("shift_actual_start"),
+                            "shift_actual_end": out_doc.shift_actual_end or latest_in.get("shift_actual_end"),
+                            "device_id": out_doc.device_id,
+                            "overtime_type": latest_in.get("overtime_type"),
+                        }
+                    )
+                )
+
+        if not added:
+            return logs
+
+        combined = list(logs) + added
+        combined.sort(
+            key=lambda x: (
+                x.get("employee") or "",
+                get_datetime(x.get("time")) if x.get("time") else get_datetime("1900-01-01"),
+            )
+        )
+        return combined
+
     def _process(self, logs):
+        logs = self._ensure_auto_closed_checkouts(logs)
         super()._process(logs)
         if not logs:
             return
+        from hrms_custom.hrms_custom.utils.force_absent_missing_checkout import (
+            reconcile_missing_checkout_for_employee_date,
+        )
+        from hrms_custom.overrides.attendance_request import (
+            sync_approved_permission_for_employee_date,
+        )
         from hrms_custom.hrms_custom.utils.late_lop_engine import (
             evaluate_cycle,
             get_current_cycle_dates,
         )
+
+        emp_dates = sorted({
+            (log.get("employee"), getdate(log.get("shift_start") or log.get("time")))
+            for log in logs
+            if log.get("employee")
+        })
+        for emp, att_date in emp_dates:
+            reconcile_missing_checkout_for_employee_date(emp, att_date, commit=False)
+            sync_approved_permission_for_employee_date(emp, att_date)
+        if not frappe.flags.in_test:
+            frappe.db.commit()
 
         emp_cycles = sorted({
             (log.get("employee"), *get_current_cycle_dates(getdate(log.get("shift_start") or log.get("time"))))

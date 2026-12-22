@@ -1,6 +1,6 @@
 """
 Locks direct Attendance edits for any date on/before the most recently
-closed payroll period (26th-25th), once that period's 26th 11:00 AM passes.
+closed payroll period (26th-25th), once that period's 26th 1:00 PM passes.
 
 Leave Application: blocked on validate and before_submit for non-HR-Manager.
 Attendance Request: blocked on validate and before_submit for non-HR-Manager.

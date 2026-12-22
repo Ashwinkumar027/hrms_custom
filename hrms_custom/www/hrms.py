@@ -1529,6 +1529,7 @@ ATTENDANCE_CHECKINS_PWA_JS = """
 								to_time: doc.custom_to_time || "",
 								perm_from_time: doc.custom_permission_from_time || "",
 								perm_to_time: doc.custom_permission_to_time || "",
+								half_day: doc.half_day ? 1 : 0,
 							};
 							fetchPunchesIfNeeded(activeReq);
 							scheduleRender();
@@ -1631,7 +1632,7 @@ ATTENDANCE_CHECKINS_PWA_JS = """
 		}
 		if (!targetParent) return;
 
-		var fullKey = key + "|" + activeReq.name + "|" + (activeReq.from_time || "") + "|" + (activeReq.perm_from_time || "");
+		var fullKey = key + "|" + activeReq.name + "|" + (activeReq.from_time || "") + "|" + (activeReq.perm_from_time || "") + "|" + (activeReq.half_day || 0);
 		var existing = targetParent.querySelector("#aionion-arq-punches");
 		if (existing && existing.getAttribute("data-key") === fullKey) return;
 		if (existing) existing.remove();
@@ -1643,6 +1644,9 @@ ATTENDANCE_CHECKINS_PWA_JS = """
 		box.style.cssText = "margin:8px 0;padding:10px 12px;border-radius:8px;background:#f8fafc;border:1px solid #e2e8f0;font-size:12px;color:#1e293b;";
 
 		var html = [];
+		if (activeReq.half_day) {
+			html.push("<div style='margin-bottom:6px;padding:6px 8px;border-radius:6px;background:#fff7ed;border:1px solid #fdba74;color:#9a3412;'><strong>Half Day Request:</strong> Covered hours (excluding auto-closed checkouts) are below the full-day threshold.</div>");
+		}
 		if (!punches.length) {
 			html.push("<div><strong>Recorded Punches (" + escapeHtml(activeReq.from_date) + "):</strong> None</div>");
 		} else {

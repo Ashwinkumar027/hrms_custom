@@ -11,6 +11,10 @@ from hrms.hr.utils import (
     validate_dates,
 )
 from hrms_custom.hrms_custom.utils.attendance_lock import check_compensatory_leave_request_lock
+from hrms_custom.hrms_custom.utils.attendance_request_guard import (
+    has_full_day_request,
+    has_full_day_request_for_date,
+)
 
 
 def validate_self_approval(doc, method=None):
@@ -371,7 +375,10 @@ class CustomCompensatoryLeaveRequest(CompensatoryLeaveRequest):
                         _("Compensatory Leave cannot be claimed for Work From Home on {0}.").format(format_date(curr)),
                         frappe.ValidationError,
                     )
-                if cint(att.custom_absent_due_to_missing_checkout):
+                if cint(att.custom_absent_due_to_missing_checkout) and not (
+                    has_full_day_request(att.name)
+                    or has_full_day_request_for_date(self.employee, curr)
+                ):
                     frappe.throw(
                         _("Cannot claim Comp-Off on {0} due to Missing Check-out. Please regularize first.").format(format_date(curr)),
                         frappe.ValidationError,

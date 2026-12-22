@@ -508,7 +508,7 @@ class TestLateLopEngine(IntegrationTestCase):
             att.custom_late_grace_used,
             att.custom_late_lop_applied,
         )
-        self._make_approved_regularization("2026-11-02", ignore_validate=True)
+        req = self._make_approved_regularization("2026-11-02", ignore_validate=True)
         att.reload()
         after_submit = (
             att.status,
@@ -518,7 +518,18 @@ class TestLateLopEngine(IntegrationTestCase):
             att.custom_late_grace_used,
             att.custom_late_lop_applied,
         )
-        self.assertEqual(before_submit, after_submit)
+        # Fixed behavior: approving Regularization on a Present row links the AR while preserving status and flags.
+        self.assertEqual(
+            after_submit,
+            (
+                before_submit[0],
+                before_submit[1],
+                before_submit[2],
+                req.name,
+                before_submit[4],
+                before_submit[5],
+            ),
+        )
         res = evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
         self.assertEqual(len(res), 1)
         att.reload()

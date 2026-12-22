@@ -393,6 +393,24 @@ class TestPwaSyncAndOverhaul(IntegrationTestCase):
         self.assertIn(wfh_arq.name, names)
         self.assertNotIn(rej_la.name, names)
 
+        # Compensatory Leave Request must NOT throw AttributeError for missing posting_date
+        frappe.set_user("Administrator")
+        clr = frappe.get_doc({
+            "doctype": "Compensatory Leave Request",
+            "employee": self.lead_emp,
+            "leave_type": TEST_COMPOFF_TYPE,
+            "work_from_date": "2026-12-06",
+            "work_end_date": "2026-12-06",
+            "reason": "Sunday release",
+        })
+        clr.flags.ignore_validate = True
+        clr.insert(ignore_permissions=True)
+        frappe.set_user(self.mgr_user)
+        res_with_clr = get_team_requests_unified(status_filter="Pending", sort_order="newest")
+        clr_card = next((it for it in res_with_clr["items"] if it["name"] == clr.name), None)
+        self.assertIsNotNone(clr_card)
+        self.assertTrue(bool(clr_card.get("applied_on_label")))
+
         # Verify dynamic filter options come from Leave Type + Attendance Reason Link table
         self.assertIn(TEST_LEAVE_TYPE, res["filter_options"]["leave_types"])
         self.assertIn("Late In", res["filter_options"]["attendance_reasons"])

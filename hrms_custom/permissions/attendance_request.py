@@ -17,6 +17,19 @@ def get_permission_query_conditions(user):
         return None
 
     user_escaped = frappe.db.escape(user)
+    downline_clause = ""
+    mgr_emps = frappe.get_all("Employee", filters={"user_id": user}, pluck="name")
+    if mgr_emps:
+        from hrms_custom.hrms_custom.report.consolidated_attendance_sheet.consolidated_attendance_sheet import (
+            _get_downward_chain,
+        )
+
+        downline = set()
+        for me in mgr_emps:
+            downline.update(_get_downward_chain(me))
+        if downline:
+            escaped_ids = ", ".join(frappe.db.escape(eid) for eid in sorted(downline))
+            downline_clause = f"OR e.name IN ({escaped_ids})"
 
     return f"""
         (
@@ -30,6 +43,7 @@ def get_permission_query_conditions(user):
                     e.user_id = {user_escaped}
                     OR e.leave_approver = {user_escaped}
                     OR mgr.user_id = {user_escaped}
+                    {downline_clause}
                 )
             )
         )
@@ -50,7 +64,12 @@ def has_permission(doc, ptype="read", user=None):
         return True
 
     if isinstance(doc, str):
-        return True
+        doc_row = frappe.db.get_value(
+            "Attendance Request", doc, ["owner", "employee"], as_dict=True
+        )
+        if not doc_row:
+            return False
+        doc = doc_row
 
     if getattr(doc, "owner", None) == user:
         return True
@@ -59,16 +78,6 @@ def has_permission(doc, ptype="read", user=None):
     if not emp_name:
         return False
 
-    emp = frappe.db.get_value("Employee", emp_name, ["user_id", "leave_approver", "reports_to"], as_dict=True)
-    if not emp:
-        return False
+    from hrms_custom.api.attendance_report import is_authorized_attendance_viewer
 
-    if emp.user_id == user or emp.leave_approver == user:
-        return True
-
-    if emp.reports_to:
-        mgr_user = frappe.db.get_value("Employee", emp.reports_to, "user_id")
-        if mgr_user == user:
-            return True
-
-    return False
+    return is_authorized_attendance_viewer(emp_name, user=user)

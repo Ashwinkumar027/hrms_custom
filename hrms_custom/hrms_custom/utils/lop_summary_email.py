@@ -35,7 +35,10 @@ from datetime import date
 import frappe
 from frappe.utils import cint, format_time, formatdate, getdate, nowdate
 
-from hrms_custom.hrms_custom.utils.late_lop_engine import _compute_minutes_late
+from hrms_custom.hrms_custom.utils.late_lop_engine import (
+    _compute_minutes_late,
+    get_approved_on_duty_requests,
+)
 from hrms_custom.hrms_custom.utils.late_lop_processor import _get_grace_days, _get_shift_config
 from hrms_custom.hrms_custom.utils.missing_attendance_email import _has_active_shift_assignment
 from hrms_custom.utils.email_utils import get_hr_sender
@@ -216,6 +219,7 @@ def _get_lop_records(employee, period_start, period_end, lwp_types):
     return frappe.db.sql("""
         select attendance_date, status, leave_type, half_day_status,
                in_time, out_time, leave_application, shift,
+               attendance_request, custom_attendance_request,
                custom_late_lop_applied, custom_absent_due_to_missing_checkout
         from `tabAttendance`
         where employee = %(employee)s
@@ -239,17 +243,46 @@ def _calculate_lop_days(lop_records):
 
 
 def _annotate_lop_records(lop_records, employee):
+    ar_names = sorted({
+        n
+        for rec in lop_records
+        for n in (rec.get("custom_attendance_request"), rec.get("attendance_request"))
+        if n
+    })
+    approved_reg_od = set()
+    if ar_names:
+        for ar in frappe.get_all(
+            "Attendance Request",
+            filters={
+                "name": ["in", ar_names],
+                "docstatus": 1,
+                "reason": ["in", ["Regularization", "On Duty"]],
+            },
+            pluck="name",
+        ):
+            approved_reg_od.add(ar)
+
+    on_duty_requests = []
+    if lop_records:
+        dates = [getdate(r.attendance_date) for r in lop_records if r.get("attendance_date")]
+        if dates:
+            on_duty_requests = get_approved_on_duty_requests(employee, min(dates), max(dates))
+
     for rec in lop_records:
         rec["lop_weight"] = 1.0 if rec.status == "Absent" else 0.5
+        linked_ar = rec.get("custom_attendance_request") or rec.get("attendance_request")
         if rec.status == "Absent":
             rec["lop_reason"] = "Absent"
         elif cint(rec.get("custom_absent_due_to_missing_checkout")):
-            rec["lop_reason"] = "Missing Check-out"
+            if linked_ar in approved_reg_od and not rec.get("leave_application"):
+                rec["lop_reason"] = "Half-Day On Duty / Regularization"
+            else:
+                rec["lop_reason"] = "Missing Check-out"
         elif rec.get("leave_application"):
             rec["lop_reason"] = "Approved LWP"
         elif cint(rec.get("custom_late_lop_applied")):
             shift_cfg = _get_shift_config(rec.get("shift"), employee, getdate(rec.attendance_date))
-            mins = _compute_minutes_late(rec, shift_cfg) if shift_cfg else None
+            mins = _compute_minutes_late(rec, shift_cfg, on_duty_requests) if shift_cfg else None
             if shift_cfg and mins is not None and mins >= cint(shift_cfg.grace_time_limit):
                 rec["lop_reason"] = "Late LOP (Beyond Limit)"
             else:

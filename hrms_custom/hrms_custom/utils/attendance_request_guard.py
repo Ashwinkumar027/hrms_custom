@@ -3,6 +3,14 @@ import frappe
 FULL_DAY_REASONS = ["Regularization", "On Duty", "Work From Home"]
 
 
+def get_default_lwp_leave_type():
+    """Return the active LWP Leave Type name, preferring 'Loss of Pay' when flagged is_lwp=1."""
+    if frappe.db.exists("Leave Type", {"name": "Loss of Pay", "is_lwp": 1}):
+        return "Loss of Pay"
+    lwp = frappe.db.get_value("Leave Type", {"is_lwp": 1}, "name", order_by="creation asc")
+    return lwp or "Loss of Pay"
+
+
 def has_full_day_request(attendance_name):
     """True if this Attendance is tied to an approved full-day Attendance Request."""
     meta = frappe.get_meta("Attendance")

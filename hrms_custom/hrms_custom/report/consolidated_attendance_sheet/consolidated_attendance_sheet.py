@@ -756,7 +756,7 @@ def _evaluate_day(
                 paid_leave = 1.0
 
         elif att.status == "Half Day":
-            if is_missing_co:
+            if is_missing_co and not (req_code in ("REG", "OD") and not att.leave_application):
                 code = "M(CO)"
                 present = 0.5
                 lop_absent = 0.5
