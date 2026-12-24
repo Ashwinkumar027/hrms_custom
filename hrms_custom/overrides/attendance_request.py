@@ -41,6 +41,8 @@ class CustomAttendanceRequest(AttendanceRequest):
         else:
             self._resolve_shift()
             self._validate_and_compute_from_to_time()
+            if self.get("half_day") and not self.get("half_day_date") and getdate(self.from_date) == getdate(self.to_date):
+                self.half_day_date = self.from_date
             super().validate()
             if self._should_lock_employee_for_validation():
                 self._acquire_employee_lock()
@@ -674,6 +676,61 @@ class CustomAttendanceRequest(AttendanceRequest):
         if overlapping_request:
             self.throw_overlap_error(overlapping_request[0].name)
 
+    def has_leave_record(self, attendance_date: str) -> str | None:
+        """Allow a half-day Attendance Request on a date that has an approved
+        half-day Leave Application on that exact date, while blocking full-day
+        requests and full-day leave dates (including full-day portions of a
+        multi-day Leave Application that has half_day=1 on a different date)."""
+        att_date = getdate(attendance_date)
+        ar_is_half_day = bool(self.get("half_day")) and (
+            not self.get("half_day_date") or getdate(self.half_day_date) == att_date
+        )
+        leaves = frappe.get_all(
+            "Leave Application",
+            filters={
+                "employee": self.employee,
+                "docstatus": 1,
+                "from_date": ("<=", att_date),
+                "to_date": (">=", att_date),
+                "status": "Approved",
+            },
+            fields=["name", "half_day", "half_day_date"],
+        )
+        for la in leaves:
+            leave_is_half_day = bool(frappe.utils.cint(la.half_day)) and (
+                not la.half_day_date or getdate(la.half_day_date) == att_date
+            )
+            if ar_is_half_day and leave_is_half_day:
+                continue
+            return la.name
+        return None
+
+    def get_attendance_doc(self, attendance_date: str):
+        """Fall back to shift-agnostic lookup when shift-filtered lookup finds
+        nothing, since Leave Application creates Attendance with shift=NULL."""
+        att_date = getdate(attendance_date)
+        attendance = None
+        if self.shift:
+            attendance = frappe.db.exists(
+                "Attendance",
+                {
+                    "employee": self.employee,
+                    "attendance_date": att_date,
+                    "docstatus": ("!=", 2),
+                    "shift": self.shift,
+                },
+            )
+        if not attendance:
+            attendance = frappe.db.exists(
+                "Attendance",
+                {
+                    "employee": self.employee,
+                    "attendance_date": att_date,
+                    "docstatus": ("!=", 2),
+                },
+            )
+        return frappe.get_doc("Attendance", attendance) if attendance else None
+
     def _smart_create_or_regularize_attendance(self):
         """
         For 'Creates Attendance' type reasons (e.g. Regularization, On Duty, Work From Home):
@@ -698,7 +755,7 @@ class CustomAttendanceRequest(AttendanceRequest):
         import json
 
         pre_state = self._load_pre_request_attendance_state()
-        att_fields = ["name", "docstatus", "status", "leave_application", "in_time", "out_time"]
+        att_fields = ["name", "docstatus", "status", "leave_application", "in_time", "out_time", "working_hours"]
         for optional_field in (
             "leave_type",
             "half_day_status",
@@ -716,6 +773,9 @@ class CustomAttendanceRequest(AttendanceRequest):
                     "status": att_row.status,
                     "leave_type": att_row.get("leave_type"),
                     "half_day_status": att_row.get("half_day_status"),
+                    "working_hours": flt(att_row.get("working_hours")),
+                    "in_time": get_datetime_str(att_row.in_time) if att_row.in_time else None,
+                    "out_time": get_datetime_str(att_row.out_time) if att_row.out_time else None,
                     "custom_late_lop_applied": frappe.utils.cint(att_row.get("custom_late_lop_applied")),
                     "custom_late_grace_used": frappe.utils.cint(att_row.get("custom_late_grace_used")),
                     "custom_absent_due_to_missing_checkout": frappe.utils.cint(
@@ -821,6 +881,20 @@ class CustomAttendanceRequest(AttendanceRequest):
                     update = dict(link_update)
                     if existing.get("half_day_status") == "Absent":
                         update["half_day_status"] = "Present"
+                        if is_half_day_date:
+                            pre_state[date_key]["covered_half_day_leave"] = True
+                            for flag_field, reset_val in (
+                                ("custom_late_lop_applied", 0),
+                                ("custom_late_grace_used", 0),
+                            ):
+                                if attendance_meta.has_field(flag_field):
+                                    update[flag_field] = reset_val
+                            if hours is not None:
+                                update["working_hours"] = hours
+                            if from_dt and not existing.in_time:
+                                update["in_time"] = from_dt
+                            if to_dt and not existing.out_time:
+                                update["out_time"] = to_dt
                     if update:
                         frappe.db.set_value(
                             "Attendance",
@@ -987,6 +1061,20 @@ class CustomAttendanceRequest(AttendanceRequest):
                         update["status"] = "Absent"
                         update["half_day_status"] = None
                         update["leave_type"] = None
+                elif (
+                    existing.leave_application
+                    and snap
+                    and snap.get("name") == existing.name
+                    and snap.get("covered_half_day_leave")
+                ):
+                    update["half_day_status"] = snap.get("half_day_status") or "Absent"
+                    update["working_hours"] = flt(snap.get("working_hours"))
+                    update["in_time"] = snap.get("in_time")
+                    update["out_time"] = snap.get("out_time")
+                    if attendance_meta.has_field("custom_late_lop_applied"):
+                        update["custom_late_lop_applied"] = frappe.utils.cint(snap.get("custom_late_lop_applied"))
+                    if attendance_meta.has_field("custom_late_grace_used"):
+                        update["custom_late_grace_used"] = frappe.utils.cint(snap.get("custom_late_grace_used"))
 
                 if attendance_meta.has_field("custom_attendance_request"):
                     update["custom_attendance_request"] = None

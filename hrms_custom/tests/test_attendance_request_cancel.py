@@ -690,3 +690,136 @@ class TestAttendanceRequestCancel(IntegrationTestCase):
         self.assertEqual(att.docstatus, 1)
         self.assertEqual(att.status, "Half Day")
         self.assertIsNone(att.custom_attendance_request)
+
+    def test_t12_half_day_leave_with_half_day_regularization_and_cancel(self):
+        """T12: Half-Day Leave (half_day_status=Absent) + Half-Day Regularization flips Other Half to Present and reverts on cancel."""
+        d = self._d(2)
+        la = frappe.get_doc(
+            {
+                "doctype": "Leave Application",
+                "employee": self.emp,
+                "company": TEST_COMPANY,
+                "leave_type": LEAVE_TYPE_NAME,
+                "from_date": d,
+                "to_date": d,
+                "half_day": 1,
+                "half_day_date": d,
+                "total_leave_days": 0.5,
+                "status": "Approved",
+            }
+        )
+        la.flags.ignore_validate = True
+        la.insert(ignore_permissions=True)
+        if la.docstatus == 0:
+            la.submit()
+
+        att_name = frappe.db.get_value(
+            "Attendance",
+            {"employee": self.emp, "attendance_date": d, "docstatus": 1},
+            "name",
+        )
+        self.assertTrue(att_name)
+        frappe.db.set_value("Attendance", att_name, {"half_day_status": "Absent", "working_hours": 0.0})
+
+        ar = frappe.get_doc(
+            {
+                "doctype": "Attendance Request",
+                "employee": self.emp,
+                "company": TEST_COMPANY,
+                "shift": SHIFT_TYPE_NAME,
+                "reason": "Regularization",
+                "from_date": d,
+                "to_date": d,
+                "custom_from_time": "13:00:00",
+                "custom_to_time": "16:30:00",
+                "explanation": "Forgot to punch second half",
+            }
+        )
+        ar.insert(ignore_permissions=True)
+        self.assertEqual(ar.half_day, 1)
+        ar.submit()
+
+        att = frappe.get_doc("Attendance", att_name)
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.half_day_status, "Present")
+        self.assertEqual(att.leave_application, la.name)
+        self.assertEqual(att.leave_type, LEAVE_TYPE_NAME)
+        self.assertEqual(att.custom_attendance_request, ar.name)
+        self.assertAlmostEqual(float(att.working_hours), 3.5, places=1)
+
+        ar.cancel()
+        att.reload()
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.half_day_status, "Absent")
+        self.assertEqual(att.leave_application, la.name)
+        self.assertEqual(att.leave_type, LEAVE_TYPE_NAME)
+        self.assertIsNone(att.custom_attendance_request)
+        self.assertEqual(float(att.working_hours or 0), 0.0)
+
+    def test_t13_half_day_leave_blocks_full_day_reg_and_allows_half_day_wfh(self):
+        """T13: Full-Day Regularization is blocked on a Half-Day Leave date, while Half-Day WFH (without explicit half_day_date) succeeds."""
+        d = self._d(3)
+        la = frappe.get_doc(
+            {
+                "doctype": "Leave Application",
+                "employee": self.emp,
+                "company": TEST_COMPANY,
+                "leave_type": LEAVE_TYPE_NAME,
+                "from_date": d,
+                "to_date": d,
+                "half_day": 1,
+                "half_day_date": d,
+                "total_leave_days": 0.5,
+                "status": "Approved",
+            }
+        )
+        la.flags.ignore_validate = True
+        la.insert(ignore_permissions=True)
+        if la.docstatus == 0:
+            la.submit()
+
+        att_name = frappe.db.get_value(
+            "Attendance",
+            {"employee": self.emp, "attendance_date": d, "docstatus": 1},
+            "name",
+        )
+        frappe.db.set_value("Attendance", att_name, "half_day_status", "Absent")
+
+        full_ar = frappe.get_doc(
+            {
+                "doctype": "Attendance Request",
+                "employee": self.emp,
+                "company": TEST_COMPANY,
+                "shift": SHIFT_TYPE_NAME,
+                "reason": "Regularization",
+                "from_date": d,
+                "to_date": d,
+                "custom_from_time": "09:00:00",
+                "custom_to_time": "18:00:00",
+                "explanation": "Full day should be blocked",
+            }
+        )
+        with self.assertRaises(frappe.ValidationError):
+            full_ar.insert(ignore_permissions=True)
+
+        wfh_ar = frappe.get_doc(
+            {
+                "doctype": "Attendance Request",
+                "employee": self.emp,
+                "company": TEST_COMPANY,
+                "shift": SHIFT_TYPE_NAME,
+                "reason": "Work From Home",
+                "from_date": d,
+                "to_date": d,
+                "half_day": 1,
+                "explanation": "Second half WFH",
+            }
+        )
+        wfh_ar.insert(ignore_permissions=True)
+        wfh_ar.submit()
+
+        att = frappe.get_doc("Attendance", att_name)
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.half_day_status, "Present")
+        self.assertEqual(att.leave_application, la.name)
+        self.assertEqual(att.custom_attendance_request, wfh_ar.name)

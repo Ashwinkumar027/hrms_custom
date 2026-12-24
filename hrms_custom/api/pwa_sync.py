@@ -828,6 +828,30 @@ def action_team_request(
     return {"status": target_status, "doctype": doctype, "docname": doc.name}
 
 
+def _get_employee_holiday_dates(employee: str, start_date, end_date, ref_date=None) -> set:
+    emp_hlist = frappe.db.get_value("Employee", employee, ["holiday_list", "company"], as_dict=True)
+    hlist = None
+    try:
+        from hrms.utils.holiday_list import get_holiday_list_for_employee
+        hlist = get_holiday_list_for_employee(employee, as_on=ref_date or end_date, raise_exception=False)
+    except Exception:
+        hlist = None
+    if not hlist and emp_hlist:
+        hlist = emp_hlist.holiday_list
+    if not hlist and emp_hlist and emp_hlist.company:
+        hlist = frappe.db.get_value("Company", emp_hlist.company, "default_holiday_list")
+
+    holiday_dates = set()
+    if hlist:
+        for hd in frappe.get_all(
+            "Holiday",
+            filters={"parent": hlist, "holiday_date": ["between", [start_date, end_date]]},
+            pluck="holiday_date",
+        ):
+            holiday_dates.add(getdate(hd))
+    return holiday_dates
+
+
 @frappe.whitelist()
 def get_my_checkin_day(date: str | None = None):
     """Fetch own daily check-in/out logs and payroll deduction explanation without leaking shift timings."""
@@ -837,34 +861,56 @@ def get_my_checkin_day(date: str | None = None):
         frappe.throw(_("No Employee linked to your user account."), frappe.ValidationError)
 
     date_obj = getdate(date) if date else getdate(today())
-    if date_obj > getdate(today()):
-        return {
-            "date": str(date_obj),
-            "is_future": True,
-            "attendance_status": "Upcoming",
-            "first_in": None,
-            "last_out": None,
-            "last_out_auto_closed": False,
-            "total_duration": None,
-            "effective_duration": None,
-            "payroll_impact": {"label": "Upcoming", "tone": "gray"},
-            "explanation_summary": "Future date",
-            "leaves": [],
-            "requests": [],
-            "logs": [],
-        }
+    is_future_date = date_obj > getdate(today())
+    if is_future_date:
+        has_att = frappe.db.exists(
+            "Attendance",
+            {"employee": employee, "attendance_date": date_obj, "docstatus": 1},
+        )
+        if not has_att:
+            day_leaves, day_reqs = _get_day_leaves_and_requests(employee, date_obj)
+            is_hol = date_obj in _get_employee_holiday_dates(employee, date_obj, date_obj, ref_date=date_obj)
+            approved_leave = next((l for l in day_leaves if l.get("status") == "Approved"), None)
+            approved_req = next((r for r in day_reqs if r.get("status") == "Approved"), None)
+            if approved_leave:
+                att_status = "Half Day" if cint(approved_leave.get("half_day")) else "On Leave"
+                summary_txt = f"Approved {approved_leave.get('leave_type') or 'Leave'}"
+            elif approved_req:
+                att_status = approved_req.get("reason") or "Approved Request"
+                summary_txt = f"Approved {att_status}"
+            elif is_hol:
+                att_status = "WO / Holiday"
+                summary_txt = "Weekly Off / Holiday"
+            else:
+                att_status = "Upcoming"
+                summary_txt = "Future date"
+            return {
+                "date": str(date_obj),
+                "is_future": True,
+                "attendance_status": att_status,
+                "first_in": None,
+                "last_out": None,
+                "last_out_auto_closed": False,
+                "total_duration": None,
+                "effective_duration": None,
+                "payroll_impact": {"label": att_status, "tone": "gray"},
+                "explanation_summary": summary_txt,
+                "leaves": day_leaves,
+                "requests": day_reqs,
+                "logs": [],
+            }
 
     data = _build_checkin_log_data(employee, date_obj)
     shift_info = data.pop("shift_info", None)
 
-    data["late_status"] = _compute_day_late_status(date_obj, data, shift_info)
+    data["late_status"] = None if is_future_date else _compute_day_late_status(date_obj, data, shift_info)
     data["first_in_12h"] = _fmt_time_12h(data.get("first_in"))
     data["last_out_12h"] = _fmt_time_12h(data.get("last_out"))
     day_leaves, day_reqs = _get_day_leaves_and_requests(employee, date_obj)
     data["leaves"] = day_leaves
     data["requests"] = day_reqs
     data["date"] = str(date_obj)
-    data["is_future"] = False
+    data["is_future"] = is_future_date
     return data
 
 
@@ -1111,25 +1157,49 @@ def get_my_attendance_cycle_summary(ref_date: str | None = None):
 
     # Pre-fetch holidays/weekly offs for the cycle (supporting HRMS Holiday List Assignment)
     emp_hlist = frappe.db.get_value("Employee", employee, ["holiday_list", "company", "date_of_joining"], as_dict=True)
-    hlist = None
-    try:
-        from hrms.utils.holiday_list import get_holiday_list_for_employee
-        hlist = get_holiday_list_for_employee(employee, as_on=shift_ref_date, raise_exception=False)
-    except Exception:
-        hlist = None
-    if not hlist and emp_hlist:
-        hlist = emp_hlist.holiday_list
-    if not hlist and emp_hlist and emp_hlist.company:
-        hlist = frappe.db.get_value("Company", emp_hlist.company, "default_holiday_list")
+    holiday_dates = _get_employee_holiday_dates(employee, c_start, c_end, ref_date=shift_ref_date)
 
-    holiday_dates = set()
-    if hlist:
-        for hd in frappe.get_all(
-            "Holiday",
-            filters={"parent": hlist, "holiday_date": ["between", [c_start, c_end]]},
-            pluck="holiday_date",
+    # Pre-fetch approved future leaves & attendance requests (fallback when Attendance is not yet created)
+    include_hol_types = set()
+    future_approved_leaves = {}
+    future_approved_reqs = {}
+    if c_end > today_obj:
+        fut_start = max(c_start, today_obj + timedelta(days=1))
+        include_hol_types = set(
+            frappe.get_all("Leave Type", filters={"include_holiday": 1}, pluck="name")
+        )
+        for la in frappe.get_all(
+            "Leave Application",
+            filters={
+                "employee": employee,
+                "docstatus": 1,
+                "status": "Approved",
+                "from_date": ["<=", c_end],
+                "to_date": [">=", fut_start],
+            },
+            fields=["leave_type", "from_date", "to_date", "half_day", "half_day_date"],
         ):
-            holiday_dates.add(getdate(hd))
+            d_cur = max(getdate(la.from_date), fut_start)
+            d_end = min(getdate(la.to_date), c_end)
+            while d_cur <= d_end:
+                future_approved_leaves[d_cur] = la
+                d_cur += timedelta(days=1)
+
+        for ar in frappe.get_all(
+            "Attendance Request",
+            filters={
+                "employee": employee,
+                "docstatus": 1,
+                "from_date": ["<=", c_end],
+                "to_date": [">=", fut_start],
+            },
+            fields=["reason", "from_date", "to_date"],
+        ):
+            d_cur = max(getdate(ar.from_date), fut_start)
+            d_end = min(getdate(ar.to_date), c_end)
+            while d_cur <= d_end:
+                future_approved_reqs[d_cur] = ar
+                d_cur += timedelta(days=1)
 
     grace_used = 0
     exceeded_grace_count = 0
@@ -1150,17 +1220,42 @@ def get_my_attendance_cycle_summary(ref_date: str | None = None):
     cur = c_start
     while cur <= c_end:
         d_str = str(cur)
-        if cur > today_obj:
-            day_statuses[d_str] = {"kind": "future", "label": "Upcoming"}
-            cur += timedelta(days=1)
-            continue
-
         if emp_hlist and emp_hlist.date_of_joining and cur < getdate(emp_hlist.date_of_joining):
             day_statuses[d_str] = {"kind": "future", "label": "Before Joining"}
             cur += timedelta(days=1)
             continue
 
         att = att_by_date.get(cur)
+        if cur > today_obj and not att:
+            fut_la = future_approved_leaves.get(cur)
+            fut_ar = future_approved_reqs.get(cur)
+            if (
+                cur in holiday_dates
+                and not (fut_la and fut_la.leave_type in include_hol_types)
+                and not (fut_ar and (fut_ar.reason or "").strip().lower() == "on duty")
+            ):
+                day_statuses[d_str] = {"kind": "wo", "label": "WO / Holiday"}
+                legend_counts["wo"] += 1
+            elif fut_la:
+                is_hd = bool(cint(fut_la.half_day) and (not fut_la.half_day_date or getdate(fut_la.half_day_date) == cur))
+                if fut_la.leave_type in lwp_types:
+                    absent_lwp_days += 0.5 if is_hd else 1.0
+                    kind, label = ("lop", "Half-Day LWP") if is_hd else ("absent", "Absent / LWP")
+                else:
+                    kind = "leave"
+                    label = f"Half-Day {fut_la.leave_type}" if is_hd else (f"On Leave ({fut_la.leave_type})" if fut_la.leave_type else "On Leave")
+                legend_counts[kind] += 1
+                day_statuses[d_str] = {"kind": kind, "label": label}
+            elif fut_ar:
+                kind = "leave"
+                label = fut_ar.reason or "Approved Request"
+                legend_counts[kind] += 1
+                day_statuses[d_str] = {"kind": kind, "label": label}
+            else:
+                day_statuses[d_str] = {"kind": "future", "label": "Upcoming"}
+            cur += timedelta(days=1)
+            continue
+
         if not att:
             if cur in holiday_dates:
                 day_statuses[d_str] = {"kind": "wo", "label": "WO / Holiday"}

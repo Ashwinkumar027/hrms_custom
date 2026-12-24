@@ -1552,6 +1552,9 @@
 		}
 
 		var d = attCycleData;
+		var lcKey = d.legend_counts
+			? [d.legend_counts.present || 0, d.legend_counts.grace || 0, d.legend_counts.lop || 0, d.legend_counts.leave || 0, d.legend_counts.absent || 0, d.legend_counts.wo || 0].join(",")
+			: "";
 		var attRenderKey = [
 			d.cycle_start || "",
 			d.cycle_end || "",
@@ -1560,6 +1563,7 @@
 			d.grace_used || 0,
 			d.exceeded_grace_count || 0,
 			d.above_time_limit_count || 0,
+			lcKey,
 		].join("|");
 		if (host.getAttribute("data-att-key") === attRenderKey) return;
 		host.setAttribute("data-att-key", attRenderKey);

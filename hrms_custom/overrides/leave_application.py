@@ -1,6 +1,8 @@
+from datetime import timedelta
+
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, get_fullname
+from frappe.utils import cint, flt, get_fullname, getdate
 
 from hrms.hr.doctype.leave_application.leave_application import (
 	LeaveApplication,
@@ -94,3 +96,55 @@ class CustomLeaveApplication(LeaveApplication):
 		if self.docstatus == 0 and self.status in ("Approved", "Rejected"):
 			if frappe.has_permission(doc=self, ptype="submit"):
 				self.submit()
+
+	def on_submit(self):
+		self._grace_freed_dates = []
+		super().on_submit()
+		if self._grace_freed_dates:
+			self._reevaluate_late_lop_cycles(self._grace_freed_dates)
+
+	def on_cancel(self):
+		super().on_cancel()
+		self._reevaluate_late_lop_cycles()
+
+	def create_or_update_attendance(self, attendance_name, date):
+		att_meta = frappe.get_meta("Attendance")
+		has_late_lop = att_meta.has_field("custom_late_lop_applied")
+		has_late_grace = att_meta.has_field("custom_late_grace_used")
+		had_grace = False
+		if attendance_name and has_late_grace:
+			had_grace = bool(cint(frappe.db.get_value("Attendance", attendance_name, "custom_late_grace_used")))
+
+		super().create_or_update_attendance(attendance_name, date)
+
+		if attendance_name and (has_late_lop or has_late_grace):
+			clear_update = {}
+			if has_late_lop:
+				clear_update["custom_late_lop_applied"] = 0
+			if has_late_grace:
+				clear_update["custom_late_grace_used"] = 0
+			frappe.db.set_value("Attendance", attendance_name, clear_update, update_modified=True)
+			if had_grace:
+				if not hasattr(self, "_grace_freed_dates") or self._grace_freed_dates is None:
+					self._grace_freed_dates = []
+				self._grace_freed_dates.append(getdate(date))
+
+	def _reevaluate_late_lop_cycles(self, dates=None):
+		from hrms_custom.hrms_custom.utils.late_lop_engine import evaluate_cycle, get_current_cycle_dates
+
+		if not self.employee:
+			return
+		target_dates = list(dates) if dates is not None else []
+		if not target_dates and self.from_date and self.to_date:
+			cur = getdate(self.from_date)
+			end = getdate(self.to_date)
+			while cur <= end:
+				target_dates.append(cur)
+				cur += timedelta(days=1)
+
+		seen_cycles = set()
+		for d in target_dates:
+			cs, ce = get_current_cycle_dates(d)
+			if (cs, ce) not in seen_cycles:
+				seen_cycles.add((cs, ce))
+				evaluate_cycle(self.employee, cs, ce, apply=True)

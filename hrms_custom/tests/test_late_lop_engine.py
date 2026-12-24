@@ -951,7 +951,9 @@ class TestLateLopEngine(IntegrationTestCase):
         la, _ = self._submit_half_day_leave("2026-11-02")
         att_leave.reload()
         self.assertEqual(att_leave.leave_application, la.name)
-        self.assertEqual(att_leave.custom_late_lop_applied, 1)
+        self.assertEqual(att_leave.custom_late_lop_applied, 0)
+        # Simulate a legacy row with stale flag to verify rejudge_cycle_report still excludes leave_application rows
+        frappe.db.set_value("Attendance", att_leave.name, "custom_late_lop_applied", 1)
 
         self._make_attendance("2026-11-03", in_time_hms="09:40:00")
 
@@ -1133,3 +1135,28 @@ class TestLateLopEngine(IntegrationTestCase):
         self.assertEqual(att_lop.half_day_status, "Absent")
         self.assertEqual(att_lop.leave_type, "Loss of Pay")
         self.assertEqual(att_lop.custom_late_lop_applied, 1)
+
+    def test_t26_half_day_paid_leave_clears_stale_late_lop_and_patch_backfills(self):
+        from hrms_custom.patches.v1_0.clear_stale_late_lop_on_paid_leave import execute as run_backfill
+
+        att = self._make_attendance("2026-11-02", in_time_hms="09:40:00", out_time_hms="18:20:00")
+        evaluate_cycle(self.emp, CYCLE_START, CYCLE_END, apply=True)
+        att.reload()
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.custom_late_lop_applied, 1)
+
+        la, _ = self._submit_half_day_leave("2026-11-02")
+
+        att.reload()
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.leave_application, la.name)
+        self.assertEqual(att.half_day_status, "Present")
+        self.assertEqual(att.custom_late_lop_applied, 0)
+        self.assertEqual(att.custom_late_grace_used, 0)
+
+        # Simulate a legacy row stuck with custom_late_lop_applied=1 and verify backfill clears it
+        frappe.db.set_value("Attendance", att.name, "custom_late_lop_applied", 1)
+        res = run_backfill(dry_run=False)
+        self.assertGreaterEqual(res["updated"], 1)
+        att.reload()
+        self.assertEqual(att.custom_late_lop_applied, 0)

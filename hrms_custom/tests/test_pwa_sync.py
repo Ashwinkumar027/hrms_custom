@@ -569,7 +569,9 @@ class TestPwaSyncAndOverhaul(IntegrationTestCase):
         self.assertEqual(summary["day_statuses"]["2026-12-09"]["kind"], "lop")
         self.assertEqual(summary["day_statuses"]["2026-12-10"]["kind"], "leave")
         self.assertEqual(summary["day_statuses"]["2026-12-06"]["kind"], "wo")
-        self.assertEqual(summary["day_statuses"]["2026-12-24"]["kind"], "future")
+        next_day_str = str(add_days(getdate(today()), 1))
+        if next_day_str in summary["day_statuses"]:
+            self.assertEqual(summary["day_statuses"][next_day_str]["kind"], "future")
         self.assertNotIn("shift_name", summary)
         self.assertNotIn("start_time", summary)
 
@@ -821,3 +823,49 @@ class TestPwaSyncAndOverhaul(IntegrationTestCase):
         frappe.set_user(self.other_user)
         other_res = get_my_rejection_reasons()
         self.assertNotIn(la.name, other_res["by_docname"])
+
+    def test_future_approved_leave_and_holiday_visible_in_pwa_calendar(self):
+        from hrms_custom.api.pwa_sync import get_my_attendance_cycle_summary, get_my_checkin_day
+
+        frappe.set_user("Administrator")
+        fut_leave_day = add_days(getdate(today()), 2)
+        fut_hol_day = add_days(getdate(today()), 3)
+        fut_plain_day = add_days(getdate(today()), 4)
+
+        hl = frappe.get_doc("Holiday List", TEST_HL)
+        if str(fut_hol_day) not in {str(h.holiday_date) for h in hl.holidays}:
+            hl.append("holidays", {"holiday_date": str(fut_hol_day), "description": "Future Test Holiday", "weekly_off": 0})
+            hl.save(ignore_permissions=True)
+
+        la = frappe.get_doc({
+            "doctype": "Leave Application",
+            "employee": self.emp_emp,
+            "leave_type": TEST_LEAVE_TYPE,
+            "from_date": str(fut_leave_day),
+            "to_date": str(fut_leave_day),
+            "total_leave_days": 1.0,
+            "leave_approver": self.lead_user,
+            "status": "Approved",
+            "company": TEST_COMPANY,
+        })
+        la.flags.ignore_validate = True
+        la.insert(ignore_permissions=True)
+        if la.docstatus == 0:
+            la.submit()
+
+        frappe.set_user(self.emp_user)
+        summary = get_my_attendance_cycle_summary(str(fut_leave_day))
+        self.assertEqual(summary["day_statuses"][str(fut_leave_day)]["kind"], "leave")
+        if str(fut_hol_day) in summary["day_statuses"]:
+            self.assertEqual(summary["day_statuses"][str(fut_hol_day)]["kind"], "wo")
+        if str(fut_plain_day) in summary["day_statuses"]:
+            self.assertEqual(summary["day_statuses"][str(fut_plain_day)]["kind"], "future")
+
+        day_leave = get_my_checkin_day(str(fut_leave_day))
+        self.assertTrue(day_leave["is_future"])
+        self.assertEqual(day_leave["attendance_status"], "On Leave")
+        self.assertTrue(any(l["name"] == la.name and l["status"] == "Approved" for l in day_leave["leaves"]))
+
+        day_hol = get_my_checkin_day(str(fut_hol_day))
+        self.assertTrue(day_hol["is_future"])
+        self.assertEqual(day_hol["attendance_status"], "WO / Holiday")
