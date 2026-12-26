@@ -1070,3 +1070,80 @@ class TestStage3Phase2(IntegrationTestCase):
                 self.assertEqual(att.custom_absent_due_to_missing_checkout, 0)
             else:
                 self.assertEqual(att.half_day_status, "Absent")
+
+    def test_31_early_out_reverses_half_day_regularization_on_missing_checkout(self):
+        from hrms_custom.overrides.attendance_request import _get_shift_doc
+
+        d = "2026-12-26"
+        day_shift = _get_shift_doc(self.emp, d).name
+        if frappe.db.exists("Attendance Reason Type", "Permission"):
+            if not frappe.db.exists("Attendance Reason Allocation", {"employee": self.emp, "attendance_reason_type": "Permission", "docstatus": 1}):
+                alloc = frappe.get_doc({
+                    "doctype": "Attendance Reason Allocation",
+                    "applies_to": "Employee",
+                    "employee": self.emp,
+                    "company": self.company,
+                    "attendance_reason_type": "Permission",
+                    "effective_from": "2026-01-01",
+                    "effective_to": "2026-12-31",
+                    "period_start_day": 26,
+                    "monthly_limit": 20,
+                }).insert(ignore_permissions=True)
+                alloc.submit()
+
+        ck_in = frappe.get_doc({
+            "doctype": "Employee Checkin",
+            "employee": self.emp,
+            "log_type": "IN",
+            "time": f"{d} 09:13:00",
+        })
+        ck_in.flags.ignore_validate = True
+        ck_in.insert(ignore_permissions=True)
+        ck_out = frappe.get_doc({
+            "doctype": "Employee Checkin",
+            "employee": self.emp,
+            "log_type": "OUT",
+            "time": f"{d} 23:30:00",
+            "custom_auto_closed": 1,
+        })
+        ck_out.flags.ignore_validate = True
+        ck_out.insert(ignore_permissions=True)
+
+        att = frappe.get_doc({
+            "doctype": "Attendance",
+            "employee": self.emp,
+            "company": self.company,
+            "attendance_date": d,
+            "status": "Half Day",
+            "half_day_status": "Absent",
+            "leave_type": "Loss of Pay",
+            "shift": day_shift,
+            "in_time": f"{d} 09:13:00",
+            "out_time": f"{d} 23:30:00",
+            "custom_absent_due_to_missing_checkout": 1,
+        })
+        att.flags.ignore_validate = True
+        att.insert(ignore_permissions=True)
+        att.submit()
+
+        # Half-Day Regularization (5.28h < 6h test threshold) replaces auto-closed OUT with 14:30:00
+        reg = self._make_arq(reason="Regularization", from_date=d, to_date=d, from_time="09:13:00", to_time="14:30:00")
+        reg.submit()
+        att.reload()
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(str(att.out_time), f"{d} 14:30:00")
+
+        # Approving Early Out permission (2h capped credit -> 7.28h >= 6h) reverses Half Day -> Present
+        eo = self._make_arq(reason="Early Out", from_date=d, to_date=d)
+        eo.submit()
+        att.reload()
+        self.assertEqual(att.status, "Present")
+        self.assertIsNone(att.half_day_status)
+        self.assertIsNone(att.leave_type)
+        self.assertEqual(att.custom_absent_due_to_missing_checkout, 0)
+
+        # Cancelling Early Out restores Half Day + custom_absent_due_to_missing_checkout=1
+        eo.cancel()
+        att.reload()
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.custom_absent_due_to_missing_checkout, 1)

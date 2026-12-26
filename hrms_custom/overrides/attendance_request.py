@@ -1320,8 +1320,22 @@ class CustomAttendanceRequest(AttendanceRequest):
             return
         if att.get("leave_application"):
             return
+        has_approved_time_ar = False
         if att.get("custom_absent_due_to_missing_checkout"):
-            return
+            has_approved_time_ar = bool(
+                frappe.db.exists(
+                    "Attendance Request",
+                    {
+                        "employee": self.employee,
+                        "docstatus": 1,
+                        "reason": ["in", ["Regularization", "On Duty"]],
+                        "from_date": ["<=", self.from_date],
+                        "to_date": [">=", self.from_date],
+                    },
+                )
+            )
+            if not has_approved_time_ar:
+                return
         if not att.in_time or not att.out_time:
             return
 
@@ -1340,6 +1354,11 @@ class CustomAttendanceRequest(AttendanceRequest):
             in_window_hours = 0.0
 
         permission_hours = flt(self.get("custom_permission_hours"))
+        if permission_hours <= 0 and has_approved_time_ar and "early" in (self.reason or "").lower():
+            # When Regularization/On Duty replaced an auto-closed OUT punch, _get_actual_window
+            # sees no real OUT checkin (hours=0); derive Early Out credit (capped at 2h) from
+            # the regularized out_time instead.
+            permission_hours = min(max(flt(time_diff_in_hours(shift_end, effective_out)), 0.0), 2.0)
         effective_hours = in_window_hours + permission_hours
 
         if effective_hours >= threshold:
@@ -1353,6 +1372,9 @@ class CustomAttendanceRequest(AttendanceRequest):
                     "half_day_status": att.get("half_day_status"),
                     "custom_late_lop_applied": frappe.utils.cint(att.get("custom_late_lop_applied")),
                     "custom_late_grace_used": frappe.utils.cint(att.get("custom_late_grace_used")),
+                    "custom_absent_due_to_missing_checkout": frappe.utils.cint(
+                        att.get("custom_absent_due_to_missing_checkout")
+                    ),
                 }
                 self._save_pre_request_attendance_state(pre_state)
 
@@ -1361,6 +1383,8 @@ class CustomAttendanceRequest(AttendanceRequest):
                 reverse_update["custom_late_lop_applied"] = 0
             if att_meta.has_field("custom_late_grace_used"):
                 reverse_update["custom_late_grace_used"] = 0
+            if att_meta.has_field("custom_absent_due_to_missing_checkout"):
+                reverse_update["custom_absent_due_to_missing_checkout"] = 0
             frappe.db.set_value(
                 "Attendance",
                 attendance_name,
@@ -1427,6 +1451,13 @@ class CustomAttendanceRequest(AttendanceRequest):
                 update["custom_late_lop_applied"] = frappe.utils.cint(snap.get("custom_late_lop_applied"))
             if attendance_meta.has_field("custom_late_grace_used"):
                 update["custom_late_grace_used"] = frappe.utils.cint(snap.get("custom_late_grace_used"))
+            if (
+                "custom_absent_due_to_missing_checkout" in snap
+                and attendance_meta.has_field("custom_absent_due_to_missing_checkout")
+            ):
+                update["custom_absent_due_to_missing_checkout"] = frappe.utils.cint(
+                    snap.get("custom_absent_due_to_missing_checkout")
+                )
 
         if attendance_meta.has_field("custom_permission_type"):
             update["custom_permission_type"] = ""
