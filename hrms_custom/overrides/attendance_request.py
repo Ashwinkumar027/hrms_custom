@@ -433,11 +433,29 @@ class CustomAttendanceRequest(AttendanceRequest):
                 if t > open_in:
                     intervals.append((open_in, t))
                 open_in = None
-        return intervals, (open_in is not None), has_auto_closed_out
+        return intervals, open_in, has_auto_closed_out
 
     def _get_paired_punch_intervals(self, window_start, window_end):
-        intervals, _has_open_in, _has_auto_closed = self._get_shift_punch_state(window_start, window_end)
+        intervals, _open_in, _has_auto_closed = self._get_shift_punch_state(window_start, window_end)
         return intervals
+
+    def _compute_on_duty_effective_hours(self, shift_doc, from_dt, to_dt, base_hours):
+        """Merge On Duty [from_dt, to_dt] with real paired punch intervals, and bridge
+        an unpaired real morning IN punch (open_in < from_dt) to to_dt when the employee
+        went on duty without punching OUT."""
+        w_start, w_end = self._get_shift_actual_window(shift_doc)
+        punch_intervals, open_in_dt, has_auto_closed_out = self._get_shift_punch_state(w_start, w_end)
+        all_intervals = [(from_dt, to_dt)] + list(punch_intervals)
+        bridged_open_in = False
+        if open_in_dt is not None and open_in_dt < from_dt:
+            all_intervals.append((open_in_dt, to_dt))
+            bridged_open_in = True
+        effective_hours = (
+            self._merge_intervals_hours(all_intervals)
+            if (punch_intervals or bridged_open_in)
+            else base_hours
+        )
+        return effective_hours, punch_intervals, (open_in_dt is not None), has_auto_closed_out, bridged_open_in
 
     @staticmethod
     def _merge_intervals_hours(intervals):
@@ -460,16 +478,37 @@ class CustomAttendanceRequest(AttendanceRequest):
         from_dt, to_dt, hours = self._compute_from_to_window()
         shift_doc = _get_shift_doc(self.employee, self.from_date)
 
+        # Catch AM/PM entry typos on daytime shifts (e.g. 04:00-06:00 instead of 16:00-18:00)
+        # without blocking night-shift post-midnight slices or legitimate evening On Duty.
+        att_date = getdate(self.from_date)
+        shift_start_dt = get_datetime(f"{att_date} {shift_doc.start_time}")
+        shift_end_dt = get_datetime(f"{att_date} {shift_doc.end_time}")
+        if shift_end_dt > shift_start_dt and (
+            from_dt < shift_start_dt - timedelta(hours=3)
+            or to_dt <= shift_start_dt - timedelta(hours=2)
+        ):
+            frappe.throw(
+                _(
+                    "Requested time ({0} – {1}) appears to be outside your daytime {2} ({3} – {4}). "
+                    "Please check AM/PM (use 24-hour format, e.g., 16:00 for 4:00 PM)."
+                ).format(
+                    from_dt.strftime("%H:%M"),
+                    to_dt.strftime("%H:%M"),
+                    shift_doc.name,
+                    str(shift_doc.start_time)[:5],
+                    str(shift_doc.end_time)[:5],
+                )
+            )
+
         effective_hours = hours
         has_open_punch_only = False
         has_auto_closed_out = False
         punch_intervals = []
         if self._is_on_duty():
-            w_start, w_end = self._get_shift_actual_window(shift_doc)
-            punch_intervals, has_open_in, has_auto_closed_out = self._get_shift_punch_state(w_start, w_end)
-            if punch_intervals:
-                effective_hours = self._merge_intervals_hours([(from_dt, to_dt)] + punch_intervals)
-            elif getdate(self.from_date) >= getdate(frappe.utils.today()) and has_open_in:
+            effective_hours, punch_intervals, has_open_in, has_auto_closed_out, bridged_open_in = (
+                self._compute_on_duty_effective_hours(shift_doc, from_dt, to_dt, hours)
+            )
+            if not punch_intervals and not bridged_open_in and getdate(self.from_date) >= getdate(frappe.utils.today()) and has_open_in:
                 has_open_punch_only = True
 
         self._effective_working_hours = effective_hours
@@ -745,12 +784,13 @@ class CustomAttendanceRequest(AttendanceRequest):
         attendance_meta = frappe.get_meta("Attendance")
         has_unprocessed_dates = False
         from_dt, to_dt, hours = self._compute_from_to_window()
+        bridged_open_in = False
+        od_has_auto_closed_out = False
         if self._is_on_duty() and hours is not None:
             shift_doc = _get_shift_doc(self.employee, self.from_date)
-            w_start, w_end = self._get_shift_actual_window(shift_doc)
-            punch_intervals = self._get_paired_punch_intervals(w_start, w_end)
-            if punch_intervals:
-                hours = self._merge_intervals_hours([(from_dt, to_dt)] + punch_intervals)
+            hours, _pi, _hoi, od_has_auto_closed_out, bridged_open_in = (
+                self._compute_on_duty_effective_hours(shift_doc, from_dt, to_dt, hours)
+            )
 
         import json
 
@@ -830,13 +870,20 @@ class CustomAttendanceRequest(AttendanceRequest):
                         if attendance_meta.has_field(flag_field):
                             update[flag_field] = reset_val
 
+                    if (
+                        bridged_open_in
+                        and new_status == "Present"
+                        and attendance_meta.has_field("custom_absent_due_to_missing_checkout")
+                    ):
+                        update["custom_absent_due_to_missing_checkout"] = 0
+
                     if hours is not None:
                         update["working_hours"] = hours
                     if from_dt and not existing.in_time:
                         update["in_time"] = from_dt
                     if to_dt:
-                        replace_auto_out = False
-                        if existing.out_time and existing.get("custom_absent_due_to_missing_checkout"):
+                        replace_auto_out = bool(bridged_open_in and od_has_auto_closed_out)
+                        if not replace_auto_out and existing.out_time and existing.get("custom_absent_due_to_missing_checkout"):
                             replace_auto_out = bool(
                                 frappe.db.exists(
                                     "Employee Checkin",
@@ -1046,6 +1093,13 @@ class CustomAttendanceRequest(AttendanceRequest):
                             update["custom_late_lop_applied"] = frappe.utils.cint(snap.get("custom_late_lop_applied"))
                         if attendance_meta.has_field("custom_late_grace_used"):
                             update["custom_late_grace_used"] = frappe.utils.cint(snap.get("custom_late_grace_used"))
+                        if (
+                            "custom_absent_due_to_missing_checkout" in snap
+                            and attendance_meta.has_field("custom_absent_due_to_missing_checkout")
+                        ):
+                            update["custom_absent_due_to_missing_checkout"] = frappe.utils.cint(
+                                snap.get("custom_absent_due_to_missing_checkout")
+                            )
                     elif existing.get("custom_absent_due_to_missing_checkout"):
                         from hrms_custom.hrms_custom.utils.force_absent_missing_checkout import (
                             _is_holiday_or_weekly_off,

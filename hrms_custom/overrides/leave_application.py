@@ -123,6 +123,20 @@ class CustomLeaveApplication(LeaveApplication):
 				clear_update["custom_late_lop_applied"] = 0
 			if has_late_grace:
 				clear_update["custom_late_grace_used"] = 0
+			if cint(self.half_day) == 1 and att_meta.has_field("custom_absent_due_to_missing_checkout"):
+				has_real_in = bool(
+					frappe.db.exists(
+						"Employee Checkin",
+						{
+							"employee": self.employee,
+							"log_type": "IN",
+							"custom_auto_closed": 0,
+							"time": ["between", [f"{date} 00:00:00", f"{date} 23:59:59"]],
+						},
+					)
+				)
+				if has_real_in:
+					clear_update["custom_absent_due_to_missing_checkout"] = 0
 			frappe.db.set_value("Attendance", attendance_name, clear_update, update_modified=True)
 			if had_grace:
 				if not hasattr(self, "_grace_freed_dates") or self._grace_freed_dates is None:

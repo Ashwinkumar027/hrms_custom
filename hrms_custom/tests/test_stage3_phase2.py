@@ -944,3 +944,129 @@ class TestStage3Phase2(IntegrationTestCase):
         # Past reference_date before effective_from (2026-01-01) returns no allocated reasons
         past_reasons = get_allocated_reasons(employee=self.emp, reference_date="2025-01-15")
         self.assertEqual(past_reasons, [])
+
+    def test_28_on_duty_bridges_unpaired_morning_in_and_clears_missing_checkout(self):
+        from hrms_custom.overrides.attendance_request import _get_shift_doc
+
+        d = "2026-12-25"
+        day_shift = _get_shift_doc(self.emp, d).name
+        ck_in = frappe.get_doc({
+            "doctype": "Employee Checkin",
+            "employee": self.emp,
+            "log_type": "IN",
+            "time": f"{d} 08:59:00",
+        })
+        ck_in.flags.ignore_validate = True
+        ck_in.insert(ignore_permissions=True)
+        ck_out = frappe.get_doc({
+            "doctype": "Employee Checkin",
+            "employee": self.emp,
+            "log_type": "OUT",
+            "time": f"{d} 23:30:00",
+            "custom_auto_closed": 1,
+        })
+        ck_out.flags.ignore_validate = True
+        ck_out.insert(ignore_permissions=True)
+
+        att = frappe.get_doc({
+            "doctype": "Attendance",
+            "employee": self.emp,
+            "company": self.company,
+            "attendance_date": d,
+            "status": "Half Day",
+            "half_day_status": "Absent",
+            "leave_type": "Loss of Pay",
+            "shift": day_shift,
+            "in_time": f"{d} 08:59:00",
+            "out_time": f"{d} 23:30:00",
+            "custom_absent_due_to_missing_checkout": 1,
+        })
+        att.flags.ignore_validate = True
+        att.insert(ignore_permissions=True)
+        att.submit()
+
+        req = self._make_arq(reason="On Duty", from_date=d, to_date=d, from_time="11:00:00", to_time="18:01:00")
+        self.assertEqual(req.half_day, 0)
+        req.submit()
+
+        att.reload()
+        self.assertEqual(att.status, "Present")
+        self.assertIsNone(att.half_day_status)
+        self.assertIsNone(att.leave_type)
+        self.assertGreaterEqual(float(att.working_hours), 9.0)
+        self.assertEqual(str(att.out_time), f"{d} 18:01:00")
+        self.assertEqual(att.custom_absent_due_to_missing_checkout, 0)
+
+        req.cancel()
+        att.reload()
+        self.assertEqual(att.status, "Half Day")
+        self.assertEqual(att.custom_absent_due_to_missing_checkout, 1)
+
+    def test_29_daytime_shift_blocks_am_pm_typo_but_allows_evening_on_duty(self):
+        d = "2026-12-19"
+        with self.assertRaises(frappe.ValidationError) as ctx1:
+            self._make_arq(reason="On Duty", from_date=d, to_date=d, from_time="04:00:00", to_time="06:00:00")
+        self.assertIn("AM/PM", str(ctx1.exception))
+
+        with self.assertRaises(frappe.ValidationError) as ctx2:
+            self._make_arq(reason="On Duty", from_date=d, to_date=d, from_time="02:00:00", to_time="09:00:00")
+        self.assertIn("AM/PM", str(ctx2.exception))
+
+        evening = self._make_arq(reason="On Duty", from_date=d, to_date=d, from_time="16:00:00", to_time="20:00:00")
+        self.assertTrue(evening.name)
+
+    def test_30_half_day_leave_with_real_in_and_missing_out_stays_present(self):
+        from hrms_custom.overrides.attendance_request import _get_shift_doc
+
+        d_with_in = "2026-12-22"
+        d_no_in = "2026-12-24"
+        day_shift = _get_shift_doc(self.emp, d_with_in).name
+        leave_type = frappe.db.get_value("Leave Type", {"is_lwp": 0, "is_compensatory": 0}, "name") or "Casual Leave"
+
+        for d, add_in in ((d_with_in, True), (d_no_in, False)):
+            la = frappe.get_doc({
+                "doctype": "Leave Application",
+                "employee": self.emp,
+                "company": self.company,
+                "leave_type": leave_type,
+                "from_date": d,
+                "to_date": d,
+                "half_day": 1,
+                "half_day_date": d,
+                "total_leave_days": 0.5,
+                "status": "Approved",
+            })
+            la.flags.ignore_validate = True
+            la.insert(ignore_permissions=True)
+            if la.docstatus == 0:
+                la.submit()
+            att_name = frappe.db.get_value("Attendance", {"employee": self.emp, "attendance_date": d, "docstatus": 1}, "name")
+            frappe.db.set_value("Attendance", att_name, {"half_day_status": "Absent", "custom_absent_due_to_missing_checkout": 1})
+            if add_in:
+                ck_in = frappe.get_doc({
+                    "doctype": "Employee Checkin",
+                    "employee": self.emp,
+                    "log_type": "IN",
+                    "time": f"{d} 09:05:00",
+                })
+                ck_in.flags.ignore_validate = True
+                ck_in.insert(ignore_permissions=True)
+                ck_out = frappe.get_doc({
+                    "doctype": "Employee Checkin",
+                    "employee": self.emp,
+                    "log_type": "OUT",
+                    "time": f"{d} 23:30:00",
+                    "custom_auto_closed": 1,
+                })
+                ck_out.flags.ignore_validate = True
+                ck_out.insert(ignore_permissions=True)
+
+            shift_doc = frappe.get_doc("Shift Type", day_shift)
+            shift_doc._preserve_half_day_leave_with_checkin(self.emp, d)
+
+            att = frappe.get_doc("Attendance", att_name)
+            if add_in:
+                self.assertEqual(att.half_day_status, "Present")
+                self.assertEqual(att.custom_absent_due_to_missing_checkout, 0)
+            else:
+                self.assertEqual(att.half_day_status, "Absent")

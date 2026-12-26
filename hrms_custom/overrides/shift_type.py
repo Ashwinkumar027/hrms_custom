@@ -176,6 +176,7 @@ class CustomShiftType(ShiftType):
         })
         for emp, att_date in emp_dates:
             reconcile_missing_checkout_for_employee_date(emp, att_date, commit=False)
+            self._preserve_half_day_leave_with_checkin(emp, att_date)
             sync_approved_permission_for_employee_date(emp, att_date)
         if not frappe.flags.in_test:
             frappe.db.commit()
@@ -208,3 +209,49 @@ class CustomShiftType(ShiftType):
                 # ends the transaction so any InnoDB row locks still held after ROLLBACK TO
                 # SAVEPOINT are released. The lock release is NOT proven.
                 frappe.db.commit()
+
+    def _preserve_half_day_leave_with_checkin(self, employee, attendance_date):
+        """If an employee has an approved Half-Day Leave and at least one real IN punch
+        on that date (even if OUT was missed/auto-closed), keep Status for Other Half = Present."""
+        att = frappe.db.get_value(
+            "Attendance",
+            {
+                "employee": employee,
+                "attendance_date": attendance_date,
+                "docstatus": 1,
+                "status": "Half Day",
+                "half_day_status": "Absent",
+            },
+            ["name", "leave_application"],
+            as_dict=True,
+        )
+        if not att or not att.leave_application:
+            return
+        la = frappe.db.get_value(
+            "Leave Application",
+            att.leave_application,
+            ["docstatus", "status"],
+            as_dict=True,
+        )
+        if not (la and la.docstatus == 1 and la.status == "Approved"):
+            return
+        has_real_in = bool(
+            frappe.db.exists(
+                "Employee Checkin",
+                {
+                    "employee": employee,
+                    "log_type": "IN",
+                    "custom_auto_closed": 0,
+                    "time": ["between", [f"{attendance_date} 00:00:00", f"{attendance_date} 23:59:59"]],
+                },
+            )
+        )
+        if not has_real_in:
+            return
+        att_meta = frappe.get_meta("Attendance")
+        update = {"half_day_status": "Present"}
+        if att_meta.has_field("custom_absent_due_to_missing_checkout"):
+            update["custom_absent_due_to_missing_checkout"] = 0
+        if att_meta.has_field("custom_late_lop_applied"):
+            update["custom_late_lop_applied"] = 0
+        frappe.db.set_value("Attendance", att.name, update, update_modified=True)
