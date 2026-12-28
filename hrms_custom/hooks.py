@@ -38,7 +38,7 @@ fixtures = [
     "Onboarding Task Contact",
     {
         "dt": "Custom Field",
-        "filters": [["module", "=", "HRMS custom"]],
+        "filters": [["module", "=", "HRMS custom"], ["dt", "!=", "HD Ticket"]],
     },
     {
         "dt": "Property Setter",
