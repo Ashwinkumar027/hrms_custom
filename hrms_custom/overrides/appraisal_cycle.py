@@ -1,6 +1,6 @@
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, getdate
+from frappe.utils import cint, flt, getdate, today
 
 from hrms.hr.doctype.appraisal_cycle.appraisal_cycle import AppraisalCycle
 
@@ -17,8 +17,33 @@ from hrms_custom.hrms_custom.utils.pms_utils import (
 )
 
 
+def _get_indian_fy_range(period_str: str | None) -> tuple[str, str] | None:
+	if not period_str:
+		return None
+	code = period_str.strip().split(" ")[0].upper()
+	now = getdate(today())
+	fy = now.year - 1 if now.month < 4 else now.year
+	ranges = {
+		"Q1": (f"{fy}-04-01", f"{fy}-06-30"),
+		"Q2": (f"{fy}-07-01", f"{fy}-09-30"),
+		"Q3": (f"{fy}-10-01", f"{fy}-12-31"),
+		"Q4": (f"{fy + 1}-01-01", f"{fy + 1}-03-31"),
+		"H1": (f"{fy}-04-01", f"{fy}-09-30"),
+		"H2": (f"{fy}-10-01", f"{fy + 1}-03-31"),
+		"FY": (f"{fy}-04-01", f"{fy + 1}-03-31"),
+	}
+	return ranges.get(code)
+
+
 class CustomAppraisalCycle(AppraisalCycle):
 	def validate(self):
+		if cint(self.get("custom_pms_enabled")) and self.get("custom_cycle_period"):
+			fy_range = _get_indian_fy_range(self.get("custom_cycle_period"))
+			if fy_range:
+				if not self.get("start_date"):
+					self.start_date = fy_range[0]
+				if not self.get("end_date"):
+					self.end_date = fy_range[1]
 		super().validate()
 		if cint(self.get("custom_pms_enabled")):
 			self._populate_default_grade_scale()
@@ -38,20 +63,20 @@ class CustomAppraisalCycle(AppraisalCycle):
 			r2 = row.get("custom_second_reporting")
 			if emp and r1 and r1 == emp:
 				frappe.throw(
-					_("Row {0} ({1}): Employee cannot be their own 1st Reviewer.").format(row.idx, emp),
-					title=_("Invalid Reviewer Assignment"),
+					_("Row {0} ({1}): Employee cannot be their own Appraiser.").format(row.idx, emp),
+					title=_("Invalid Appraiser Assignment"),
 				)
 			if emp and r2 and r2 == emp:
 				frappe.throw(
-					_("Row {0} ({1}): Employee cannot be their own 2nd Reviewer.").format(row.idx, emp),
+					_("Row {0} ({1}): Employee cannot be their own Reviewer.").format(row.idx, emp),
 					title=_("Invalid Reviewer Assignment"),
 				)
 			if r1 and r2 and r1 == r2:
 				frappe.throw(
-					_("Row {0} ({1}): 1st Reviewer and 2nd Reviewer cannot be the same employee ({2}).").format(
+					_("Row {0} ({1}): Appraiser and Reviewer cannot be the same employee ({2}).").format(
 						row.idx, emp, r1
 					),
-					title=_("Duplicate Reviewer Assignment"),
+					title=_("Duplicate Appraiser/Reviewer Assignment"),
 				)
 
 	def _handle_deadline_extensions_and_grade_refresh(self):
@@ -104,10 +129,10 @@ class CustomAppraisalCycle(AppraisalCycle):
 	def _validate_pms_deadlines(self):
 		ordered_fields = [
 			("custom_goal_setting_deadline", _("1. Employee Goal Setting Deadline")),
-			("custom_goal_approval_deadline", _("2. Goal Approval Deadline")),
+			("custom_goal_approval_deadline", _("2. Goal Approval (Appraiser) Deadline")),
 			("custom_self_rating_deadline", _("3. Employee Self-Rating Deadline")),
-			("custom_review_1_deadline", _("4. Review 1 Deadline")),
-			("custom_review_2_deadline", _("5. Review 2 Deadline")),
+			("custom_review_1_deadline", _("4. Appraiser Review Deadline")),
+			("custom_review_2_deadline", _("5. Reviewer Review Deadline")),
 			("custom_final_report_edit_deadline", _("6. Final Report Editing Deadline")),
 			("custom_final_results_email_date", _("7. Final Results Email Date")),
 		]
@@ -185,20 +210,37 @@ class CustomAppraisalCycle(AppraisalCycle):
 
 	@frappe.whitelist()
 	def set_employees(self):
-		"""Populate appraisees with Company Active employees and their 1st Reviewer, 2nd Reviewer & Leadership."""
+		"""Populate appraisees with Company Active employees while preserving existing HR Appraiser/Reviewer overrides."""
 		if not cint(self.get("custom_pms_enabled")):
 			return super().set_employees()
 
 		self.check_permission("write")
 		employees = self.get_employees_for_appraisal()
-		self.set("appraisees", [])
 
 		if not employees:
+			self.set("appraisees", [])
 			frappe.msgprint(_("No Active employees found for Company {0}.").format(self.company))
 			return self
 
+		existing_overrides = {
+			row.employee: {
+				"custom_first_reporting": row.get("custom_first_reporting"),
+				"custom_second_reporting": row.get("custom_second_reporting"),
+				"custom_leadership_approver": row.get("custom_leadership_approver"),
+			}
+			for row in (self.get("appraisees") or [])
+			if row.get("employee")
+		}
+
+		self.set("appraisees", [])
 		for data in employees:
-			first_rep, second_rep, leadership = get_full_pms_reviewers(data.name)
+			if data.name in existing_overrides:
+				ov = existing_overrides[data.name]
+				first_rep = ov.get("custom_first_reporting")
+				second_rep = ov.get("custom_second_reporting")
+				leadership = ov.get("custom_leadership_approver")
+			else:
+				first_rep, second_rep, leadership = get_full_pms_reviewers(data.name)
 			self.append(
 				"appraisees",
 				{
@@ -236,8 +278,8 @@ class CustomAppraisalCycle(AppraisalCycle):
 			changes = {}
 			notes = []
 			for field, label in (
-				("custom_first_reporting", _("1st Reviewer")),
-				("custom_second_reporting", _("2nd Reviewer")),
+				("custom_first_reporting", _("Appraiser")),
+				("custom_second_reporting", _("Reviewer")),
 				("custom_leadership_approver", _("Leadership (Final Report Editor)")),
 			):
 				new_val = row.get(field) or None
@@ -249,7 +291,7 @@ class CustomAppraisalCycle(AppraisalCycle):
 						and apr_info.custom_pms_stage in ("Pending Goal Approval", "Pending Review 1")
 					):
 						frappe.throw(
-							_("Cannot clear 1st Reviewer for {0} while Appraisal {1} is in '{2}' stage.").format(
+							_("Cannot clear Appraiser for {0} while Appraisal {1} is in '{2}' stage.").format(
 								row.employee, apr_info.name, apr_info.custom_pms_stage
 							)
 						)
@@ -259,7 +301,7 @@ class CustomAppraisalCycle(AppraisalCycle):
 						and apr_info.custom_pms_stage == "Pending Review 2"
 					):
 						frappe.throw(
-							_("Cannot clear 2nd Reviewer for {0} while Appraisal {1} is in 'Pending Review 2' stage.").format(
+							_("Cannot clear Reviewer for {0} while Appraisal {1} is in 'Reviewer Review' stage.").format(
 								row.employee, apr_info.name
 							)
 						)
@@ -455,6 +497,7 @@ def create_pms_appraisals_for_cycle(appraisal_cycle_name: str, publish_progress:
 		# Auto-import any valid saved PMS Goal Draft rows for this employee
 		draft_doc = None
 		imported_from_draft = False
+		draft_skip_note = None
 		if frappe.db.exists("PMS Goal Draft", row.employee):
 			draft_doc = frappe.get_doc("PMS Goal Draft", row.employee)
 			draft_kpis = draft_doc.get("custom_pms_kpis") or []
@@ -479,12 +522,9 @@ def create_pms_appraisals_for_cycle(appraisal_cycle_name: str, publish_progress:
 						f"Skipped invalid PMS Goal Draft for {row.employee} (total_wt={total_wt}%)",
 						"PMS Goal Draft Import Skipped",
 					)
-					appraisal.add_comment(
-						"Comment",
-						_("Saved PMS Goal Draft could not be auto-imported (total weightage {0}% or invalid KPI target). Please enter goals manually.").format(
-							total_wt
-						),
-					)
+					draft_skip_note = _(
+						"Saved PMS Goal Draft could not be auto-imported (total weightage {0}% or invalid KPI target). Please enter goals manually."
+					).format(total_wt)
 
 		try:
 			appraisal.flags.ignore_pms_deadline_check = True
@@ -492,14 +532,26 @@ def create_pms_appraisals_for_cycle(appraisal_cycle_name: str, publish_progress:
 		except frappe.DuplicateEntryError:
 			skipped += 1
 			continue
-		except frappe.ValidationError:
+		except frappe.ValidationError as exc:
 			if imported_from_draft:
 				frappe.log_error(frappe.get_traceback(), f"PMS Goal Draft Fallback ({row.employee})")
 				appraisal.set("custom_pms_kpis", [])
 				imported_from_draft = False
-				appraisal.insert(ignore_permissions=True)
+				try:
+					appraisal.insert(ignore_permissions=True)
+				except frappe.ValidationError:
+					skipped += 1
+					continue
 			else:
+				err_msg = str(exc).lower()
+				if "already" in err_msg or "overlap" in err_msg or "duplicate" in err_msg:
+					frappe.log_error(frappe.get_traceback(), f"PMS Appraisal Skipped ({row.employee})")
+					skipped += 1
+					continue
 				raise
+
+		if draft_skip_note:
+			appraisal.add_comment("Comment", draft_skip_note)
 
 		if imported_from_draft and draft_doc:
 			draft_doc.set("custom_pms_kpis", [])

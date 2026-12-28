@@ -11,7 +11,7 @@ function render_draft_banner(frm) {
 		<div style="padding:10px 14px;border-radius:6px;background:var(--fg-color);border:1px solid var(--border-color);margin-bottom:10px;">
 			<div style="display:flex;flex-wrap:wrap;gap:12px;align-items:center;justify-content:space-between;">
 				<div>
-					<b>Next-Cycle Goal Draft</b> — Perspectives (Financial, Customer, Process, Team and Growth) are section titles only.
+					<b>Next-Cycle Goal Draft</b>
 				</div>
 				<div>
 					<b>Total Weightage:</b>

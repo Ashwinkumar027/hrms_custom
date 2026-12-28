@@ -5,9 +5,9 @@ from frappe import _
 from frappe.utils import cint, flt
 
 from hrms_custom.hrms_custom.utils.pms_utils import (
-	format_kpi_rating_slabs,
 	get_effective_stage_deadline,
 	get_employee_for_user,
+	is_employee_in_subtree,
 	is_hr_admin,
 	is_stage_expired,
 )
@@ -46,14 +46,18 @@ def _is_assigned_stage_actor(doc, current_emp: str | None) -> bool:
 
 
 @frappe.whitelist()
-def get_my_pms_tasks() -> dict:
-	"""Return role-aware PMS Appraisal inbox grouped into Action Needed, My Own, and Team/All."""
+def get_my_pms_tasks(appraisal_cycle: str | None = None) -> dict:
+	"""Return role-aware PMS Appraisal inbox grouped into Self, Action Needed, Team Appraisals, and All (HR)."""
 	hr_admin = is_hr_admin()
 	current_emp = get_employee_for_user()
 
+	filters = {"custom_pms_enabled": 1, "docstatus": ["!=", 2]}
+	if appraisal_cycle:
+		filters["appraisal_cycle"] = appraisal_cycle
+
 	records = frappe.get_list(
 		"Appraisal",
-		filters={"custom_pms_enabled": 1, "docstatus": ["!=", 2]},
+		filters=filters,
 		fields=[
 			"name",
 			"employee",
@@ -76,18 +80,34 @@ def get_my_pms_tasks() -> dict:
 			"custom_ext_final_report_edit_deadline",
 		],
 		order_by="modified desc",
-		limit=200,
+		limit=500,
+	)
+
+	cycles = frappe.get_all(
+		"Appraisal Cycle",
+		filters={"custom_pms_enabled": 1},
+		pluck="name",
+		order_by="creation desc",
+		limit=100,
 	)
 
 	action_needed = []
 	my_own = []
-	team_or_all = []
+	team_appraisals = []
+	all_appraisals = []
 
 	for row in records:
 		doc_proxy = frappe._dict(row)
 		deadline = get_effective_stage_deadline(doc_proxy)
 		expired = is_stage_expired(doc_proxy)
 		stage = row.custom_pms_stage or "Goal Setting"
+		stage_label = (
+			"Appraiser Review"
+			if stage == "Pending Review 1"
+			else "Reviewer Review"
+			if stage == "Pending Review 2"
+			else stage
+		)
 
 		item = {
 			"name": row.name,
@@ -96,6 +116,7 @@ def get_my_pms_tasks() -> dict:
 			"company": row.company,
 			"appraisal_cycle": row.appraisal_cycle,
 			"stage": stage,
+			"stage_label": stage_label,
 			"deadline": str(deadline) if deadline else "",
 			"is_expired": expired,
 			"final_score": flt(row.custom_final_kra_score, 2) if row.custom_final_kra_score else None,
@@ -115,20 +136,37 @@ def get_my_pms_tasks() -> dict:
 			elif stage == "Final Calibration" and row.custom_leadership_approver == current_emp:
 				needs_action = True
 
+		is_team_member = False
+		if current_emp and not is_mine:
+			if current_emp in (
+				row.custom_first_reporting,
+				row.custom_second_reporting,
+				row.custom_leadership_approver,
+			):
+				is_team_member = True
+			elif is_employee_in_subtree(current_emp, row.employee):
+				is_team_member = True
+
 		item["needs_my_action"] = needs_action
 		if is_mine:
 			my_own.append(item)
 		elif needs_action:
 			action_needed.append(item)
-		else:
-			team_or_all.append(item)
+		elif is_team_member:
+			team_appraisals.append(item)
+		elif hr_admin:
+			all_appraisals.append(item)
 
 	return {
 		"is_hr_admin": hr_admin,
 		"current_employee": current_emp,
-		"action_needed": action_needed,
+		"cycles": cycles,
+		"selected_cycle": appraisal_cycle or "",
 		"my_own": my_own,
-		"team_or_all": team_or_all,
+		"action_needed": action_needed,
+		"team_appraisals": team_appraisals,
+		"all_appraisals": all_appraisals,
+		"team_or_all": team_appraisals if not hr_admin else all_appraisals,
 	}
 
 
@@ -163,7 +201,7 @@ def get_pms_screen_data(appraisal_name: str) -> dict:
 				"kpi_description": row.kpi_description or "",
 				"target_kpi": flt(row.target_kpi),
 				"weightage": flt(row.weightage),
-				"rating_slabs_info": row.rating_slabs_info or format_kpi_rating_slabs(row.target_kpi),
+				"rating_slabs_info": "",
 				"actual_achievement": row.actual_achievement,
 				"self_rating": row.self_rating or "",
 				"weighted_self_score": flt(row.weighted_self_score, 2),

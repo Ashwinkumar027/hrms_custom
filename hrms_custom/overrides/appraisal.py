@@ -17,7 +17,6 @@ from hrms_custom.hrms_custom.utils.pms_notifications import (
 )
 from hrms_custom.hrms_custom.utils.pms_utils import (
 	clamp_pms_score,
-	format_kpi_rating_slabs,
 	get_effective_stage_deadline,
 	get_employee_for_user,
 	get_full_pms_reviewers,
@@ -183,19 +182,19 @@ class CustomAppraisal(Appraisal):
 		if stage in ("Goal Setting", "Goal Rejected", "Pending Goal Approval", "Self Rating"):
 			for f in PROMOTION_MGR_FIELDS + PROMOTION_REV_FIELDS:
 				if str(before.get(f) or "") != str(self.get(f) or ""):
-					frappe.throw(_("Promotion fields can only be edited during Review 1 / Review 2."), frappe.PermissionError)
+					frappe.throw(_("Promotion fields can only be edited during Appraiser Review / Reviewer Review."), frappe.PermissionError)
 		elif stage == "Pending Review 1":
 			for f in PROMOTION_REV_FIELDS:
 				if str(before.get(f) or "") != str(self.get(f) or ""):
-					frappe.throw(_("2nd Reviewer promotion fields cannot be edited during Review 1."), frappe.PermissionError)
+					frappe.throw(_("Reviewer promotion fields cannot be edited during Appraiser Review."), frappe.PermissionError)
 			if str(before.get("custom_additional_projects") or "") != str(self.get("custom_additional_projects") or ""):
-				frappe.throw(_("Additional Projects cannot be edited during Review 1."), frappe.PermissionError)
+				frappe.throw(_("Additional Projects cannot be edited during Appraiser Review."), frappe.PermissionError)
 		elif stage == "Pending Review 2":
 			for f in PROMOTION_MGR_FIELDS:
 				if str(before.get(f) or "") != str(self.get(f) or ""):
-					frappe.throw(_("1st Reviewer promotion fields cannot be edited during Review 2."), frappe.PermissionError)
+					frappe.throw(_("Appraiser promotion fields cannot be edited during Reviewer Review."), frappe.PermissionError)
 			if str(before.get("custom_additional_projects") or "") != str(self.get("custom_additional_projects") or ""):
-				frappe.throw(_("Additional Projects cannot be edited during Review 2."), frappe.PermissionError)
+				frappe.throw(_("Additional Projects cannot be edited during Reviewer Review."), frappe.PermissionError)
 
 		before_kpis = before.get("custom_pms_kpis") or []
 		after_kpis = self.get("custom_pms_kpis") or []
@@ -227,11 +226,11 @@ class CustomAppraisal(Appraisal):
 			elif stage == "Pending Review 1":
 				for f in ("actual_achievement", "employee_justification", "self_rating", "reviewer_rating", "reviewer_remarks"):
 					if str(b_row.get(f) or "") != str(a_row.get(f) or ""):
-						frappe.throw(_("1st Reviewer cannot edit Employee Self-Rating or 2nd Reviewer fields."))
+						frappe.throw(_("Appraiser cannot edit Employee Self-Rating or Reviewer fields."))
 			elif stage == "Pending Review 2":
 				for f in ("actual_achievement", "employee_justification", "self_rating", "manager_rating", "manager_remarks"):
 					if str(b_row.get(f) or "") != str(a_row.get(f) or ""):
-						frappe.throw(_("2nd Reviewer cannot edit Employee Self-Rating or 1st Reviewer fields."))
+						frappe.throw(_("Reviewer cannot edit Employee Self-Rating or Appraiser fields."))
 
 		# Row-level ownership guard for Learning & Course Recommendations
 		before_lr = before.get("custom_learning_requests") or []
@@ -252,7 +251,7 @@ class CustomAppraisal(Appraisal):
 				if (r.get("requested_by") or "Employee") == "Employee"
 			]
 			if before_emp_lr != after_emp_lr:
-				frappe.throw(_("1st Reviewer cannot modify or delete the Employee's learning requests."), frappe.PermissionError)
+				frappe.throw(_("Appraiser cannot modify or delete the Employee's learning requests."), frappe.PermissionError)
 		else:
 			before_sig = [
 				(r.get("requested_by") or "", r.get("topic_or_course") or "", r.get("where_to_learn") or "", r.get("how_to_learn") or "")
@@ -263,7 +262,7 @@ class CustomAppraisal(Appraisal):
 				for r in after_lr
 			]
 			if before_sig != after_sig:
-				frappe.throw(_("Learning requests can only be edited during Self Rating or Review 1."), frappe.PermissionError)
+				frappe.throw(_("Learning requests can only be edited during Self Rating or Appraiser Review."), frappe.PermissionError)
 
 	def _validate_kpi_rows_basic(self):
 		total_weightage = 0.0
@@ -275,7 +274,7 @@ class CustomAppraisal(Appraisal):
 			if row.actual_achievement is not None and row.actual_achievement != "" and flt(row.actual_achievement) < 0:
 				frappe.throw(_("Row {0}: Actual Achievement cannot be negative.").format(row.idx))
 			total_weightage += flt(row.weightage)
-			row.rating_slabs_info = format_kpi_rating_slabs(row.target_kpi)
+			row.rating_slabs_info = ""
 
 		if flt(total_weightage, 2) > 100.0:
 			frappe.throw(
@@ -371,9 +370,7 @@ class CustomAppraisal(Appraisal):
 		deadline = get_effective_stage_deadline(self)
 
 		is_actor = False
-		if hr_admin:
-			is_actor = True
-		elif current_emp:
+		if current_emp:
 			if stage in ("Goal Setting", "Goal Rejected", "Self Rating"):
 				is_actor = current_emp == self.employee
 			elif stage in ("Pending Goal Approval", "Pending Review 1"):
@@ -392,13 +389,13 @@ class CustomAppraisal(Appraisal):
 
 	@frappe.whitelist()
 	def submit_goals(self):
-		"""Screen 2 -> Screen 3: Employee submits goals to 1st Reviewer."""
+		"""Screen 2 -> Screen 3: Employee submits goals to Appraiser."""
 		self._assert_actor(self.employee, _("Employee"))
 		if self.custom_pms_stage not in ("Goal Setting", "Goal Rejected"):
 			frappe.throw(_("Goals can only be submitted in Goal Setting or Goal Rejected stage."))
 		if not self.get("custom_first_reporting"):
 			frappe.throw(
-				_("No 1st Reviewer is assigned for your Appraisal. Please contact HR Admin to assign one in the Appraisal Cycle.")
+				_("No Appraiser is assigned for your Appraisal. Please contact HR Admin to assign one in the Appraisal Cycle.")
 			)
 		self._validate_stage_deadline()
 		self._validate_kpi_weightages_exact()
@@ -412,8 +409,8 @@ class CustomAppraisal(Appraisal):
 
 	@frappe.whitelist()
 	def approve_goals(self):
-		"""Screen 3 -> Screen 4: 1st Reviewer approves & locks goals."""
-		self._assert_actor(self.custom_first_reporting, _("1st Reviewer"))
+		"""Screen 3 -> Screen 4: Appraiser approves & locks goals."""
+		self._assert_actor(self.custom_first_reporting, _("Appraiser"))
 		if self.custom_pms_stage != "Pending Goal Approval":
 			frappe.throw(_("Goals can only be approved in Pending Goal Approval stage."))
 		self._validate_stage_deadline()
@@ -427,8 +424,8 @@ class CustomAppraisal(Appraisal):
 
 	@frappe.whitelist()
 	def reject_goals(self, reason: str):
-		"""Screen 3 -> Screen 2: 1st Reviewer rejects goals with mandatory note."""
-		self._assert_actor(self.custom_first_reporting, _("1st Reviewer"))
+		"""Screen 3 -> Screen 2: Appraiser rejects goals with mandatory note."""
+		self._assert_actor(self.custom_first_reporting, _("Appraiser"))
 		if self.custom_pms_stage != "Pending Goal Approval":
 			frappe.throw(_("Goals can only be rejected in Pending Goal Approval stage."))
 		self._validate_stage_deadline()
@@ -462,8 +459,6 @@ class CustomAppraisal(Appraisal):
 		self._validate_stage_deadline()
 
 		for row in self.get("custom_pms_kpis") or []:
-			if row.actual_achievement is None or row.actual_achievement == "":
-				frappe.throw(_("Row {0}: Please enter your Actual Achievement.").format(row.idx))
 			if not row.self_rating:
 				frappe.throw(_("Row {0}: Please select a Self Rating (1 to 5).").format(row.idx))
 			if not (row.employee_justification or "").strip():
@@ -479,20 +474,20 @@ class CustomAppraisal(Appraisal):
 
 	@frappe.whitelist()
 	def submit_review_1(self):
-		"""Screen 5 -> Screen 6 (or Final Calibration if no 2nd Reviewer)."""
-		self._assert_actor(self.custom_first_reporting, _("1st Reviewer"))
+		"""Screen 5 -> Screen 6 (or Final Calibration if no Reviewer)."""
+		self._assert_actor(self.custom_first_reporting, _("Appraiser"))
 		if self.custom_pms_stage != "Pending Review 1":
-			frappe.throw(_("Review 1 can only be submitted in Pending Review 1 stage."))
+			frappe.throw(_("Appraiser Review can only be submitted in Appraiser Review stage."))
 		self._validate_stage_deadline()
 
 		for row in self.get("custom_pms_kpis") or []:
 			if not row.manager_rating:
-				frappe.throw(_("Row {0}: Please select a 1st Reporting Rating (1 to 5).").format(row.idx))
+				frappe.throw(_("Row {0}: Please select an Appraiser Rating (1 to 5).").format(row.idx))
 			if not (row.manager_remarks or "").strip():
-				frappe.throw(_("Row {0}: Please provide 1st Reporting Remarks.").format(row.idx))
+				frappe.throw(_("Row {0}: Please provide Appraiser Remarks.").format(row.idx))
 
 		if not self.get("custom_ready_for_promotion"):
-			frappe.throw(_("Please select 'Recommend for Promotion? (Yes/No)' before submitting Review 1."))
+			frappe.throw(_("Please select 'Recommend for Promotion? (Yes/No)' before submitting Appraiser Review."))
 
 		if self.custom_ready_for_promotion == "Yes":
 			if not self.get("custom_requested_promotion_role"):
@@ -506,10 +501,10 @@ class CustomAppraisal(Appraisal):
 			self.save(ignore_permissions=True)
 			send_review_1_submitted_email(self)
 		else:
-			# No 2nd Reviewer — 1st Reviewer's rating becomes Final Rating
+			# No Reviewer — Appraiser's rating becomes Final Rating
 			if self.custom_ready_for_promotion == "Yes":
 				self.custom_reviewer_promotion_approval = "Approved"
-				self.custom_reviewer_promotion_remarks = _("Auto-approved (no 2nd Reviewer assigned)")
+				self.custom_reviewer_promotion_remarks = _("Auto-approved (no Reviewer assigned)")
 			self.custom_pms_stage = "Final Calibration"
 			self.flags.ignore_pms_field_guards = True
 			self.save(ignore_permissions=True)
@@ -518,20 +513,20 @@ class CustomAppraisal(Appraisal):
 
 	@frappe.whitelist()
 	def submit_review_2(self):
-		"""Screen 6 -> Screen 7: 2nd Reviewer submits final rating & promotion decision."""
-		self._assert_actor(self.custom_second_reporting, _("2nd Reviewer"))
+		"""Screen 6 -> Screen 7: Reviewer submits final rating & promotion decision."""
+		self._assert_actor(self.custom_second_reporting, _("Reviewer"))
 		if self.custom_pms_stage != "Pending Review 2":
-			frappe.throw(_("Review 2 can only be submitted in Pending Review 2 stage."))
+			frappe.throw(_("Reviewer Review can only be submitted in Reviewer Review stage."))
 		self._validate_stage_deadline()
 
 		for row in self.get("custom_pms_kpis") or []:
 			if not row.reviewer_rating:
-				frappe.throw(_("Row {0}: Please select a 2nd Reporting Rating (1 to 5).").format(row.idx))
+				frappe.throw(_("Row {0}: Please select a Reviewer Rating (1 to 5).").format(row.idx))
 			if not (row.reviewer_remarks or "").strip():
-				frappe.throw(_("Row {0}: Please provide 2nd Reporting Remarks.").format(row.idx))
+				frappe.throw(_("Row {0}: Please provide Reviewer Remarks.").format(row.idx))
 
 		if self.get("custom_ready_for_promotion") == "Yes" and not self.get("custom_reviewer_promotion_approval"):
-			frappe.throw(_("Please Approve or Reject the Promotion recommendation before submitting Review 2."))
+			frappe.throw(_("Please Approve or Reject the Promotion recommendation before submitting Reviewer Review."))
 
 		self.custom_pms_stage = "Final Calibration"
 		self.flags.ignore_pms_field_guards = True
@@ -541,10 +536,10 @@ class CustomAppraisal(Appraisal):
 
 	@frappe.whitelist()
 	def send_back_to_manager(self, reason: str):
-		"""Screen 6 -> Screen 5: 2nd Reviewer returns review to 1st Reviewer."""
-		self._assert_actor(self.custom_second_reporting, _("2nd Reviewer"))
+		"""Screen 6 -> Screen 5: Reviewer returns review to Appraiser."""
+		self._assert_actor(self.custom_second_reporting, _("Reviewer"))
 		if self.custom_pms_stage != "Pending Review 2":
-			frappe.throw(_("Can only send back to 1st Reviewer from Pending Review 2 stage."))
+			frappe.throw(_("Can only send back to Appraiser from Reviewer Review stage."))
 		self._validate_stage_deadline()
 
 		reason = (reason or "").strip()

@@ -71,6 +71,7 @@
   {
    "fieldname": "rating_slabs_info",
    "fieldtype": "Small Text",
+   "hidden": 1,
    "label": "Rating Slabs (1-5 Reference)",
    "read_only": 1
   },
@@ -107,44 +108,44 @@
   {
    "fieldname": "section_break_manager",
    "fieldtype": "Section Break",
-   "label": "1st Reporting Manager Review"
+   "label": "Appraiser Review"
   },
   {
    "columns": 1,
    "fieldname": "manager_rating",
    "fieldtype": "Select",
    "in_list_view": 1,
-   "label": "1st Reporting Rating (1-5)",
+   "label": "Appraiser Rating (1-5)",
    "options": "\n1\n2\n3\n4\n5"
   },
   {
    "fieldname": "weighted_manager_score",
    "fieldtype": "Float",
-   "label": "Weighted Manager Score",
+   "label": "Weighted Appraiser Score",
    "precision": "2",
    "read_only": 1
   },
   {
    "fieldname": "rating_gap",
    "fieldtype": "Float",
-   "label": "Gap (Manager - Self)",
+   "label": "Gap (Appraiser - Self)",
    "precision": "2",
    "read_only": 1
   },
   {
    "fieldname": "manager_remarks",
    "fieldtype": "Small Text",
-   "label": "1st Reporting Remarks"
+   "label": "Appraiser Remarks"
   },
   {
    "fieldname": "section_break_reviewer",
    "fieldtype": "Section Break",
-   "label": "2nd Reporting Reviewer"
+   "label": "Reviewer Review"
   },
   {
    "fieldname": "reviewer_rating",
    "fieldtype": "Select",
-   "label": "2nd Reporting Rating (1-5)",
+   "label": "Reviewer Rating (1-5)",
    "options": "\n1\n2\n3\n4\n5"
   },
   {
@@ -157,7 +158,7 @@
   {
    "fieldname": "reviewer_remarks",
    "fieldtype": "Small Text",
-   "label": "2nd Reporting Remarks"
+   "label": "Reviewer Remarks"
   }
  ],
  "index_web_pages_for_search": 1,

@@ -21,12 +21,32 @@ def execute():
 	_ensure_roles()
 	_cleanup_obsolete_fields()
 	_create_pms_custom_fields()
+	_backfill_cycle_period_labels()
 	_apply_property_setters()
 	_ensure_appraisal_permissions()
 	_ensure_pms_print_format()
 	frappe.clear_cache(doctype="Appraisal Cycle")
 	frappe.clear_cache(doctype="Appraisee")
 	frappe.clear_cache(doctype="Appraisal")
+
+
+def _backfill_cycle_period_labels():
+	mapping = {
+		"Q1": "Q1 (Apr - Jun)",
+		"Q2": "Q2 (Jul - Sep)",
+		"Q3": "Q3 (Oct - Dec)",
+		"Q4": "Q4 (Jan - Mar)",
+		"H1": "H1 (Apr - Sep)",
+		"H2": "H2 (Oct - Mar)",
+		"FY": "FY (Apr - Mar)",
+	}
+	if not frappe.db.has_column("Appraisal Cycle", "custom_cycle_period"):
+		return
+	for old_val, new_val in mapping.items():
+		frappe.db.sql(
+			"UPDATE `tabAppraisal Cycle` SET custom_cycle_period = %s WHERE custom_cycle_period = %s",
+			(new_val, old_val),
+		)
 
 
 def _cleanup_obsolete_fields():
@@ -77,7 +97,7 @@ def _create_pms_custom_fields():
 				"fieldname": "custom_cycle_period",
 				"label": "Cycle Period",
 				"fieldtype": "Select",
-				"options": "\nQ1\nQ2\nQ3\nQ4\nH1\nH2\nFY",
+				"options": "\nQ1 (Apr - Jun)\nQ2 (Jul - Sep)\nQ3 (Oct - Dec)\nQ4 (Jan - Mar)\nH1 (Apr - Sep)\nH2 (Oct - Mar)\nFY (Apr - Mar)",
 				"insert_after": "custom_cycle_frequency",
 				"depends_on": "eval:doc.custom_pms_enabled",
 				"module": "HRMS custom",
@@ -100,7 +120,7 @@ def _create_pms_custom_fields():
 			},
 			{
 				"fieldname": "custom_goal_approval_deadline",
-				"label": "2. Goal Approval (1st Reporting) Deadline",
+				"label": "2. Goal Approval (Appraiser) Deadline",
 				"fieldtype": "Date",
 				"insert_after": "custom_goal_setting_deadline",
 				"mandatory_depends_on": "eval:doc.custom_pms_enabled",
@@ -116,7 +136,7 @@ def _create_pms_custom_fields():
 			},
 			{
 				"fieldname": "custom_review_1_deadline",
-				"label": "4. Review 1 (1st Reporting) Deadline",
+				"label": "4. Appraiser Review Deadline",
 				"fieldtype": "Date",
 				"insert_after": "custom_self_rating_deadline",
 				"mandatory_depends_on": "eval:doc.custom_pms_enabled",
@@ -130,7 +150,7 @@ def _create_pms_custom_fields():
 			},
 			{
 				"fieldname": "custom_review_2_deadline",
-				"label": "5. Review 2 (2nd Reporting) Deadline",
+				"label": "5. Reviewer Review Deadline",
 				"fieldtype": "Date",
 				"insert_after": "custom_pms_deadlines_cb",
 				"mandatory_depends_on": "eval:doc.custom_pms_enabled",
@@ -196,7 +216,7 @@ def _create_pms_custom_fields():
 		"Appraisee": [
 			{
 				"fieldname": "custom_first_reporting",
-				"label": "1st Reviewer",
+				"label": "Appraiser",
 				"fieldtype": "Link",
 				"options": "Employee",
 				"in_list_view": 1,
@@ -206,7 +226,7 @@ def _create_pms_custom_fields():
 			},
 			{
 				"fieldname": "custom_second_reporting",
-				"label": "2nd Reviewer",
+				"label": "Reviewer",
 				"fieldtype": "Link",
 				"options": "Employee",
 				"in_list_view": 1,
@@ -251,7 +271,7 @@ def _create_pms_custom_fields():
 			},
 			{
 				"fieldname": "custom_first_reporting",
-				"label": "1st Reviewer",
+				"label": "Appraiser",
 				"fieldtype": "Link",
 				"options": "Employee",
 				"read_only": 1,
@@ -262,7 +282,7 @@ def _create_pms_custom_fields():
 			},
 			{
 				"fieldname": "custom_second_reporting",
-				"label": "2nd Reviewer",
+				"label": "Reviewer",
 				"fieldtype": "Link",
 				"options": "Employee",
 				"read_only": 1,
@@ -321,7 +341,7 @@ def _create_pms_custom_fields():
 			},
 			{
 				"fieldname": "custom_manager_kra_score",
-				"label": "1st Reporting KRA Score (Out of 5)",
+				"label": "Appraiser KRA Score (Out of 5)",
 				"fieldtype": "Float",
 				"precision": "2",
 				"read_only": 1,
@@ -330,7 +350,7 @@ def _create_pms_custom_fields():
 			},
 			{
 				"fieldname": "custom_reviewer_kra_score",
-				"label": "2nd Reporting KRA Score (Out of 5)",
+				"label": "Reviewer KRA Score (Out of 5)",
 				"fieldtype": "Float",
 				"precision": "2",
 				"read_only": 1,
@@ -438,14 +458,14 @@ def _create_pms_custom_fields():
 			},
 			{
 				"fieldname": "custom_ext_review_1_deadline",
-				"label": "Extended Review 1 Deadline",
+				"label": "Extended Appraiser Review Deadline",
 				"fieldtype": "Date",
 				"insert_after": "custom_deadline_overrides_cb",
 				"module": "HRMS custom",
 			},
 			{
 				"fieldname": "custom_ext_review_2_deadline",
-				"label": "Extended Review 2 Deadline",
+				"label": "Extended Reviewer Review Deadline",
 				"fieldtype": "Date",
 				"insert_after": "custom_ext_review_1_deadline",
 				"module": "HRMS custom",
@@ -475,7 +495,7 @@ def _create_pms_custom_fields():
 			},
 			{
 				"fieldname": "custom_pms_kpis",
-				"label": "KRAs & KPIs (Perspectives as Titles Only — Total Weightage = 100%)",
+				"label": "KRAs & KPIs (Total Weightage = 100%)",
 				"fieldtype": "Table",
 				"options": "PMS KPI Row",
 				"insert_after": "custom_pms_banner_html",
@@ -515,7 +535,7 @@ def _create_pms_custom_fields():
 			},
 			{
 				"fieldname": "custom_ready_for_promotion",
-				"label": "Recommend for Promotion? (1st Reporting)",
+				"label": "Recommend for Promotion? (Appraiser)",
 				"fieldtype": "Select",
 				"options": "\nYes\nNo",
 				"insert_after": "custom_promotion_tab",
@@ -555,7 +575,7 @@ def _create_pms_custom_fields():
 			},
 			{
 				"fieldname": "custom_reviewer_promotion_approval",
-				"label": "2nd Reporting Promotion Approval",
+				"label": "Reviewer Promotion Approval",
 				"fieldtype": "Select",
 				"options": "\nApproved\nRejected",
 				"insert_after": "custom_promotion_cb",
@@ -564,7 +584,7 @@ def _create_pms_custom_fields():
 			},
 			{
 				"fieldname": "custom_reviewer_promotion_remarks",
-				"label": "2nd Reporting Promotion Remarks",
+				"label": "Reviewer Promotion Remarks",
 				"fieldtype": "Small Text",
 				"insert_after": "custom_reviewer_promotion_approval",
 				"depends_on": "eval:doc.custom_ready_for_promotion=='Yes'",
@@ -731,11 +751,11 @@ def _ensure_pms_print_format():
 		<tr>
 			<td class="lbl">Appraisal Period</td>
 			<td>{{ frappe.utils.formatdate(doc.start_date) if doc.start_date else '-' }} to {{ frappe.utils.formatdate(doc.end_date) if doc.end_date else '-' }}</td>
-			<td class="lbl">1st Reviewer</td>
+			<td class="lbl">Appraiser</td>
 			<td>{{ (doc.custom_first_reporting or '-') | e }}</td>
 		</tr>
 		<tr>
-			<td class="lbl">2nd Reviewer</td>
+			<td class="lbl">Reviewer</td>
 			<td>{{ (doc.custom_second_reporting or '-') | e }}</td>
 			<td class="lbl">Leadership Editor</td>
 			<td>{{ (doc.custom_leadership_approver or '-') | e }}</td>
@@ -747,8 +767,8 @@ def _ensure_pms_print_format():
 		<thead>
 			<tr>
 				<th>Employee Self Score</th>
-				<th>1st Reporting Score</th>
-				<th>2nd Reporting Score</th>
+				<th>Appraiser Score</th>
+				<th>Reviewer Score</th>
 				<th>Final KRA Score (Out of 5)</th>
 				<th>Final Performance Grade</th>
 			</tr>
@@ -781,8 +801,8 @@ def _ensure_pms_print_format():
 				<th style="width:7%;white-space:nowrap;text-align:right;">Wt %</th>
 				<th style="width:8%;white-space:nowrap;text-align:right;">Actual</th>
 				<th style="width:17%;">Self Rating &amp; Justification</th>
-				<th style="width:16%;">1st Reviewer Rating &amp; Remarks</th>
-				<th style="width:16%;">2nd Reviewer Rating &amp; Remarks</th>
+				<th style="width:16%;">Appraiser Rating &amp; Remarks</th>
+				<th style="width:16%;">Reviewer Rating &amp; Remarks</th>
 			</tr>
 		</thead>
 		<tbody>
@@ -859,9 +879,9 @@ def _ensure_pms_print_format():
 			<td>{{ (doc.custom_promotion_learning_plan or '-') | e }}</td>
 		</tr>
 		<tr>
-			<td class="lbl">2nd Reporting Approval</td>
+			<td class="lbl">Reviewer Approval</td>
 			<td>{{ (doc.custom_reviewer_promotion_approval or '-') | e }}</td>
-			<td class="lbl">2nd Reporting Remarks</td>
+			<td class="lbl">Reviewer Remarks</td>
 			<td>{{ (doc.custom_reviewer_promotion_remarks or '-') | e }}</td>
 		</tr>
 	</table>

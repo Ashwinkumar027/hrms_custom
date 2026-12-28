@@ -113,7 +113,7 @@ class TestPMSWorkflow(IntegrationTestCase):
 				"end_date": add_days(base, start_offset + 90),
 				"custom_pms_enabled": 1,
 				"custom_cycle_frequency": "Quarterly (4/Year)",
-				"custom_cycle_period": "Q1",
+				"custom_cycle_period": "Q1 (Apr - Jun)",
 				"custom_goal_setting_deadline": add_days(base, goal_deadline_offset),
 				"custom_goal_approval_deadline": add_days(base, goal_deadline_offset + 5),
 				"custom_self_rating_deadline": add_days(base, goal_deadline_offset + 10),
@@ -657,6 +657,107 @@ class TestPMSWorkflow(IntegrationTestCase):
 				)
 		finally:
 			frappe.set_user("Administrator")
+
+	def test_06_v2_enhancements_period_optional_actual_email_log_and_hr_team(self):
+		from hrms_custom.hrms_custom.page.pms_appraisal.pms_appraisal import get_my_pms_tasks
+		from hrms_custom.hrms_custom.report.pms_email_log.pms_email_log import execute as exec_email_log
+		from hrms_custom.hrms_custom.utils.pms_notifications import _send_pms_mail
+		from hrms_custom.overrides.appraisal_cycle import _get_indian_fy_range
+
+		frappe.set_user("Administrator")
+		# 1. Indian FY bracketed cycle period auto-date resolution
+		q1_start, q1_end = _get_indian_fy_range("Q1 (Apr - Jun)")
+		self.assertTrue(q1_start.endswith("-04-01"))
+		self.assertTrue(q1_end.endswith("-06-30"))
+		fy_start, fy_end = _get_indian_fy_range("FY (Apr - Mar)")
+		self.assertTrue(fy_start.endswith("-04-01"))
+		self.assertTrue(fy_end.endswith("-03-31"))
+
+		# 2. Optional Actual Achievement on Self Rating (rating + justification still mandatory)
+		emp6_user = _ensure_user("pms_emp6@example.com", "PMS Emp6", ["Employee"])
+		emp6 = _ensure_employee("PMS-EMP6", "PMS Emp6", self.company, emp6_user, self.mgr_emp)
+
+		cycle = self._create_cycle("V2Test", goal_deadline_offset=10, start_offset=650)
+		cycle.custom_cycle_frequency = "Quarterly (4/Year)"
+		cycle.custom_cycle_period = "Q1 (Apr - Jun)"
+		cycle.set(
+			"appraisees",
+			[
+				{
+					"employee": emp6,
+					"custom_first_reporting": self.mgr_emp,
+					"custom_second_reporting": self.rev_emp,
+					"custom_leadership_approver": self.top_emp,
+				}
+			],
+		)
+		cycle.save()
+
+		# set_employees must preserve existing HR Appraiser/Reviewer overrides
+		cycle.set_employees()
+		matched = [r for r in cycle.appraisees if r.employee == emp6]
+		self.assertEqual(len(matched), 1)
+		self.assertEqual(matched[0].custom_first_reporting, self.mgr_emp)
+
+		cycle.create_appraisals()
+		apr_name = frappe.db.get_value("Appraisal", {"appraisal_cycle": cycle.name, "employee": emp6}, "name")
+		self.assertTrue(apr_name)
+
+		# 3. Verify PMS Email Log entry created for Cycle Launch and points to /desk/pms-appraisal
+		cols, rows, _msg, _chart, summary = exec_email_log({"appraisal_cycle": cycle.name})
+		self.assertTrue(len(rows) >= 1)
+		self.assertTrue(any(r.get("mail_type") == "Cycle Launch" and r.get("employee") == emp6 for r in rows))
+		self.assertTrue(len(summary) == 5)
+
+		# 4. Skipped - No Email logged cleanly
+		ok = _send_pms_mail(
+			None,
+			"Test Missing Email",
+			"<p>Body</p>",
+			apr_name,
+			mail_type="Stage Reminder",
+			employee=emp6,
+			appraisal_cycle=cycle.name,
+			recipient_employee=emp6,
+		)
+		self.assertFalse(ok)
+		self.assertTrue(
+			frappe.db.exists(
+				"PMS Email Log",
+				{"appraisal": apr_name, "mail_type": "Stage Reminder", "status": "Skipped - No Email"},
+			)
+		)
+
+		# 5. HR Admin inbox returns separate team_appraisals and all_appraisals buckets
+		frappe.set_user(self.hr_user)
+		hr_tasks = get_my_pms_tasks(cycle.name)
+		self.assertIn("team_appraisals", hr_tasks)
+		self.assertIn("all_appraisals", hr_tasks)
+
+		# 6. Self-rating succeeds with actual_achievement=None when rating & justification are set
+		frappe.set_user(emp6_user)
+		apr = frappe.get_doc("Appraisal", apr_name)
+		apr.append(
+			"custom_pms_kpis",
+			{"perspective": "Financial", "kra": "Revenue", "kpi_description": "Target", "target_kpi": 100, "weightage": 100},
+		)
+		apr.save()
+		apr.submit_goals()
+
+		frappe.set_user(self.mgr_user)
+		apr.reload()
+		apr.approve_goals()
+
+		frappe.set_user(emp6_user)
+		apr.reload()
+		apr.custom_pms_kpis[0].actual_achievement = None
+		apr.custom_pms_kpis[0].self_rating = "4"
+		apr.custom_pms_kpis[0].employee_justification = "Strong qualitative delivery"
+		apr.save()
+		apr.submit_self_rating()
+		apr.reload()
+		self.assertEqual(apr.custom_pms_stage, "Pending Review 1")
+		frappe.set_user("Administrator")
 
 
 if __name__ == "__main__":

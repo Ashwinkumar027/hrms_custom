@@ -2,7 +2,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, get_url_to_form, getdate, today
+from frappe.utils import cint, flt, get_url_to_form, getdate, now_datetime, today
 
 from hrms_custom.hrms_custom.utils.pms_utils import get_effective_stage_deadline
 from hrms_custom.utils.email_utils import get_hr_sender
@@ -31,8 +31,104 @@ def _build_button_html(url: str, label: str) -> str:
 	)
 
 
-def _send_pms_mail(recipient: str | None, subject: str, body_html: str, reference_name: str = "") -> bool:
+def _log_pms_email(
+	*,
+	mail_type: str,
+	status: str,
+	recipient_email: str | None = None,
+	subject: str = "",
+	reference_name: str = "",
+	employee: str | None = None,
+	appraisal_cycle: str | None = None,
+	recipient_employee: str | None = None,
+	email_queue: str | None = None,
+	dedup_key: str | None = None,
+	error_message: str | None = None,
+):
+	"""Persist a PMS Email Log record without ever breaking the caller workflow."""
+	try:
+		if not frappe.db.table_exists("PMS Email Log"):
+			return
+		emp_id = employee or recipient_employee or None
+		emp_name = frappe.db.get_value("Employee", emp_id, "employee_name") if emp_id else None
+		doc = frappe.get_doc(
+			{
+				"doctype": "PMS Email Log",
+				"sent_on": now_datetime(),
+				"employee": emp_id,
+				"employee_name": emp_name,
+				"appraisal": reference_name or None,
+				"appraisal_cycle": appraisal_cycle or None,
+				"mail_type": mail_type or "PMS Notification",
+				"recipient_employee": recipient_employee or None,
+				"recipient_email": recipient_email or "",
+				"subject": (subject or "")[:140],
+				"status": status,
+				"email_queue": email_queue or None,
+				"dedup_key": dedup_key or None,
+				"error_message": (error_message or "")[:500] if error_message else None,
+			}
+		)
+		doc.insert(ignore_permissions=True)
+	except Exception:
+		frappe.log_error(frappe.get_traceback(), f"PMS Email Log Insert Failed ({reference_name or mail_type})")
+
+
+def _find_latest_email_queue(reference_name: str, recipient: str, subject: str) -> str | None:
+	try:
+		if reference_name:
+			eq = frappe.db.get_value(
+				"Email Queue",
+				{"reference_doctype": "Appraisal", "reference_name": reference_name},
+				"name",
+				order_by="creation desc",
+			)
+			if eq:
+				return eq
+		if recipient:
+			res = frappe.db.sql(
+				"""
+				SELECT eq.name
+				FROM `tabEmail Queue` eq
+				INNER JOIN `tabEmail Queue Recipient` eqr ON eqr.parent = eq.name
+				WHERE eqr.recipient = %s
+				ORDER BY eq.creation DESC
+				LIMIT 1
+				""",
+				(recipient,),
+			)
+			if res:
+				return res[0][0]
+	except Exception:
+		return None
+	return None
+
+
+def _send_pms_mail(
+	recipient: str | None,
+	subject: str,
+	body_html: str,
+	reference_name: str = "",
+	*,
+	mail_type: str = "PMS Notification",
+	employee: str | None = None,
+	appraisal_cycle: str | None = None,
+	recipient_employee: str | None = None,
+	dedup_key: str | None = None,
+) -> bool:
 	if not recipient:
+		_log_pms_email(
+			mail_type=mail_type,
+			status="Skipped - No Email",
+			recipient_email="",
+			subject=subject,
+			reference_name=reference_name,
+			employee=employee,
+			appraisal_cycle=appraisal_cycle,
+			recipient_employee=recipient_employee,
+			dedup_key=dedup_key,
+			error_message="No email address configured on Employee record.",
+		)
 		return False
 	try:
 		kwargs = {
@@ -46,9 +142,34 @@ def _send_pms_mail(recipient: str | None, subject: str, body_html: str, referenc
 			kwargs["reference_doctype"] = "Appraisal"
 			kwargs["reference_name"] = reference_name
 		frappe.sendmail(**kwargs)
+		eq_name = _find_latest_email_queue(reference_name, recipient, subject)
+		_log_pms_email(
+			mail_type=mail_type,
+			status="Queued",
+			recipient_email=recipient,
+			subject=subject,
+			reference_name=reference_name,
+			employee=employee,
+			appraisal_cycle=appraisal_cycle,
+			recipient_employee=recipient_employee,
+			email_queue=eq_name,
+			dedup_key=dedup_key,
+		)
 		return True
-	except Exception:
+	except Exception as exc:
 		frappe.log_error(frappe.get_traceback(), f"Aionion HR PMS Email Failed ({reference_name or 'Summary'})")
+		_log_pms_email(
+			mail_type=mail_type,
+			status="Failed",
+			recipient_email=recipient,
+			subject=subject,
+			reference_name=reference_name,
+			employee=employee,
+			appraisal_cycle=appraisal_cycle,
+			recipient_employee=recipient_employee,
+			dedup_key=dedup_key,
+			error_message=str(exc),
+		)
 		return False
 
 
@@ -67,7 +188,7 @@ def _resolve_next_goal_setting_cta(appraisal) -> tuple[str, str]:
 		order_by="creation desc",
 	)
 	if open_next_apr:
-		return get_url_to_form("Appraisal", open_next_apr), "Set Goals for Next Appraisal"
+		return _get_pms_screen_url(open_next_apr), "Set Goals for Next Appraisal"
 
 	# Next cycle not launched yet -> prepare/reset PMS Goal Draft for this employee
 	if frappe.db.exists("PMS Goal Draft", appraisal.employee):
@@ -95,15 +216,29 @@ def _get_pms_screen_url(appraisal_name: str) -> str:
 	return f"{frappe.utils.get_url()}/desk/pms-appraisal?appraisal={frappe.utils.quote(appraisal_name)}"
 
 
+def _daily_dedup_key(key: str) -> str:
+	return f"{today()}:{key}"
+
+
 def _daily_mail_already_sent(key: str) -> bool:
-	cache_key = f"pms_mail_sent:{today()}:{key}"
+	dkey = _daily_dedup_key(key)
+	cache_key = f"pms_mail_sent:{dkey}"
 	if frappe.cache.get_value(cache_key):
 		return True
+	try:
+		if frappe.db.table_exists("PMS Email Log") and frappe.db.exists(
+			"PMS Email Log",
+			{"dedup_key": dkey, "status": ["in", ["Queued", "Sent"]]},
+		):
+			frappe.cache.set_value(cache_key, 1, expires_in_sec=86400)
+			return True
+	except Exception:
+		pass
 	return False
 
 
 def _mark_daily_mail_sent(key: str):
-	cache_key = f"pms_mail_sent:{today()}:{key}"
+	cache_key = f"pms_mail_sent:{_daily_dedup_key(key)}"
 	frappe.cache.set_value(cache_key, 1, expires_in_sec=86400)
 
 
@@ -115,7 +250,7 @@ def send_cycle_launch_email(appraisal, cycle) -> bool:
 		<p>Hi {frappe.utils.escape_html(appraisal.employee_name or appraisal.employee)},</p>
 		<p>The Aionion HR Performance Management Cycle <b>{frappe.utils.escape_html(cycle.name)}</b>
 		({cycle.start_date} to {cycle.end_date}) is now open.</p>
-		<p>Please discuss your targets with your 1st Reviewer and submit your Goals, KPIs, and Weightages
+		<p>Please discuss your targets with your Appraiser and submit your Goals, KPIs, and Weightages
 		on or before <b>{deadline}</b>.</p>
 		{_build_button_html(url, "Open PMS Goal Setting")}
 	"""
@@ -124,6 +259,10 @@ def send_cycle_launch_email(appraisal, cycle) -> bool:
 		_("Aionion HR PMS Cycle Launched: {0} — Set Your Goals").format(cycle.name),
 		body,
 		appraisal.name,
+		mail_type="Cycle Launch",
+		employee=appraisal.employee,
+		appraisal_cycle=cycle.name,
+		recipient_employee=appraisal.employee,
 	)
 
 
@@ -143,6 +282,10 @@ def send_goals_submitted_email(appraisal) -> bool:
 		_("Goal Setting Submitted for Approval: {0}").format(appraisal.employee_name or appraisal.employee),
 		body,
 		appraisal.name,
+		mail_type="Goals Submitted",
+		employee=appraisal.employee,
+		appraisal_cycle=appraisal.appraisal_cycle,
+		recipient_employee=appraisal.custom_first_reporting,
 	)
 
 
@@ -152,8 +295,8 @@ def send_goals_rejected_email(appraisal, reason: str) -> bool:
 	body = f"""
 		<p>Hi {frappe.utils.escape_html(appraisal.employee_name or appraisal.employee)},</p>
 		<p>Your Goal Setting request for cycle <b>{frappe.utils.escape_html(appraisal.appraisal_cycle)}</b>
-		has been <b>Rejected</b> by your 1st Reviewer.</p>
-		<p><b>Manager Remarks:</b><br>{frappe.utils.escape_html(reason)}</p>
+		has been <b>Rejected</b> by your Appraiser.</p>
+		<p><b>Appraiser Remarks:</b><br>{frappe.utils.escape_html(reason)}</p>
 		<p>Please rectify your goals and resubmit the form.</p>
 		{_build_button_html(url, "Edit & Resubmit Goals")}
 	"""
@@ -162,6 +305,10 @@ def send_goals_rejected_email(appraisal, reason: str) -> bool:
 		_("Goal Setting Rejected — Action Required ({0})").format(appraisal.appraisal_cycle),
 		body,
 		appraisal.name,
+		mail_type="Goals Rejected",
+		employee=appraisal.employee,
+		appraisal_cycle=appraisal.appraisal_cycle,
+		recipient_employee=appraisal.employee,
 	)
 
 
@@ -182,6 +329,10 @@ def send_goals_approved_email(appraisal) -> bool:
 		_("Goal Setting Approved — Complete Self-Rating ({0})").format(appraisal.appraisal_cycle),
 		body,
 		appraisal.name,
+		mail_type="Goals Approved",
+		employee=appraisal.employee,
+		appraisal_cycle=appraisal.appraisal_cycle,
+		recipient_employee=appraisal.employee,
 	)
 
 
@@ -193,14 +344,18 @@ def send_self_rating_submitted_email(appraisal) -> bool:
 		<p>Hi,</p>
 		<p><b>{frappe.utils.escape_html(appraisal.employee_name or appraisal.employee)}</b> has completed their
 		Self-Rating & Learning submission for cycle <b>{frappe.utils.escape_html(appraisal.appraisal_cycle)}</b>.</p>
-		<p>Please complete <b>Self-Rating Review 1</b>{f' by <b>{deadline}</b>' if deadline else ''}.</p>
-		{_build_button_html(url, "Open Review 1")}
+		<p>Please complete the <b>Appraiser Review</b>{f' by <b>{deadline}</b>' if deadline else ''}.</p>
+		{_build_button_html(url, "Open Appraiser Review")}
 	"""
 	return _send_pms_mail(
 		recipient,
-		_("Self-Rating Completed — Pending Review 1: {0}").format(appraisal.employee_name or appraisal.employee),
+		_("Self-Rating Completed — Pending Appraiser Review: {0}").format(appraisal.employee_name or appraisal.employee),
 		body,
 		appraisal.name,
+		mail_type="Self-Rating Submitted",
+		employee=appraisal.employee,
+		appraisal_cycle=appraisal.appraisal_cycle,
+		recipient_employee=appraisal.custom_first_reporting,
 	)
 
 
@@ -210,19 +365,23 @@ def send_review_1_submitted_email(appraisal) -> bool:
 	deadline = get_effective_stage_deadline(appraisal, "Pending Review 2")
 	body = f"""
 		<p>Hi,</p>
-		<p>Self-Rating Review 1 has been completed for
+		<p>The Appraiser Review has been completed for
 		<b>{frappe.utils.escape_html(appraisal.employee_name or appraisal.employee)}</b>
 		(Cycle: <b>{frappe.utils.escape_html(appraisal.appraisal_cycle)}</b>).</p>
-		<p>Kindly complete <b>Review 2</b>{f' by <b>{deadline}</b>' if deadline else ''}.</p>
-		{_build_button_html(url, "Open Review 2")}
+		<p>Kindly complete the <b>Reviewer Review</b>{f' by <b>{deadline}</b>' if deadline else ''}.</p>
+		{_build_button_html(url, "Open Reviewer Review")}
 	"""
 	return _send_pms_mail(
 		recipient,
-		_("Review 1 Completed — Kindly Complete Review 2: {0}").format(
+		_("Appraiser Review Completed — Kindly Complete Reviewer Review: {0}").format(
 			appraisal.employee_name or appraisal.employee
 		),
 		body,
 		appraisal.name,
+		mail_type="Appraiser Review Submitted",
+		employee=appraisal.employee,
+		appraisal_cycle=appraisal.appraisal_cycle,
+		recipient_employee=appraisal.custom_second_reporting,
 	)
 
 
@@ -231,16 +390,20 @@ def send_review_2_sent_back_email(appraisal, reason: str) -> bool:
 	url = _get_pms_screen_url(appraisal.name)
 	body = f"""
 		<p>Hi,</p>
-		<p>Review 2 for <b>{frappe.utils.escape_html(appraisal.employee_name or appraisal.employee)}</b>
-		has been sent back by the 2nd Reviewer for revision.</p>
+		<p>The Reviewer Review for <b>{frappe.utils.escape_html(appraisal.employee_name or appraisal.employee)}</b>
+		has been sent back by the Reviewer for revision.</p>
 		<p><b>Reviewer Remarks:</b><br>{frappe.utils.escape_html(reason)}</p>
-		{_build_button_html(url, "Revise Review 1")}
+		{_build_button_html(url, "Revise Appraiser Review")}
 	"""
 	return _send_pms_mail(
 		recipient,
-		_("Review 1 Sent Back for Revision: {0}").format(appraisal.employee_name or appraisal.employee),
+		_("Appraiser Review Sent Back for Revision: {0}").format(appraisal.employee_name or appraisal.employee),
 		body,
 		appraisal.name,
+		mail_type="Reviewer Sent Back",
+		employee=appraisal.employee,
+		appraisal_cycle=appraisal.appraisal_cycle,
+		recipient_employee=appraisal.custom_first_reporting,
 	)
 
 
@@ -260,6 +423,10 @@ def send_calibration_ready_email(appraisal) -> bool:
 		_("Ready for Final Calibration: {0}").format(appraisal.employee_name or appraisal.employee),
 		body,
 		appraisal.name,
+		mail_type="Final Calibration Ready",
+		employee=appraisal.employee,
+		appraisal_cycle=appraisal.appraisal_cycle,
+		recipient_employee=appraisal.custom_leadership_approver,
 	)
 
 
@@ -296,7 +463,19 @@ def send_final_result_email(appraisal) -> bool:
 		_("Aionion HR Final Performance Results: {0} (Grade {1})").format(appraisal.appraisal_cycle, final_grade),
 		body,
 		appraisal.name,
+		mail_type="Final Result",
+		employee=appraisal.employee,
+		appraisal_cycle=appraisal.appraisal_cycle,
+		recipient_employee=appraisal.employee,
 	)
+
+
+def _stage_display_label(stage: str) -> str:
+	if stage == "Pending Review 1":
+		return "Appraiser Review"
+	if stage == "Pending Review 2":
+		return "Reviewer Review"
+	return stage
 
 
 def send_pms_daily_reminders_and_results():
@@ -343,6 +522,7 @@ def send_pms_daily_reminders_and_results():
 			stage = row.custom_pms_stage
 			if stage == "Completed":
 				continue
+			stage_lbl = _stage_display_label(stage)
 
 			if stage == "Final Calibration":
 				edit_deadline = get_effective_stage_deadline(row, stage)
@@ -352,7 +532,7 @@ def send_pms_daily_reminders_and_results():
 					and row.custom_expiry_notified_stage != stage
 					and row.custom_leadership_approver
 				):
-					url = get_url_to_form("Appraisal", row.name)
+					url = _get_pms_screen_url(row.name)
 					sent = _send_pms_mail(
 						_get_employee_email(row.custom_leadership_approver),
 						_("PMS Stage Expired: Final Report Editing ({0})").format(row.employee_name),
@@ -361,6 +541,10 @@ def send_pms_daily_reminders_and_results():
 						f"<b>{edit_deadline}</b>. Access is now locked unless extended by HR Admin.</p>"
 						f"{_build_button_html(url, 'View Appraisal')}",
 						row.name,
+						mail_type="Stage Expired",
+						employee=row.employee,
+						appraisal_cycle=row.appraisal_cycle,
+						recipient_employee=row.custom_leadership_approver,
 					)
 					if sent:
 						frappe.db.set_value("Appraisal", row.name, "custom_expiry_notified_stage", stage, update_modified=False)
@@ -397,21 +581,29 @@ def send_pms_daily_reminders_and_results():
 			if days_overdue >= 1 and row.custom_expiry_notified_stage != stage and actor_emp:
 				sent = _send_pms_mail(
 					_get_employee_email(actor_emp),
-					_("PMS Stage Expired: {0} Window Closed ({1})").format(stage, row.employee_name),
-					f"<p>The submission deadline (<b>{deadline}</b>) for stage <b>{stage}</b> "
+					_("PMS Stage Expired: {0} Window Closed ({1})").format(stage_lbl, row.employee_name),
+					f"<p>The submission deadline (<b>{deadline}</b>) for stage <b>{stage_lbl}</b> "
 					f"of <b>{frappe.utils.escape_html(row.employee_name)}</b> has expired. "
 					f"The form is now read-only. Please contact HR Admin if an extension is required.</p>"
 					f"{_build_button_html(url, 'View PMS Form')}",
 					row.name,
+					mail_type="Stage Expired",
+					employee=row.employee,
+					appraisal_cycle=row.appraisal_cycle,
+					recipient_employee=actor_emp,
 				)
 				if actor_emp != row.employee:
 					_send_pms_mail(
 						_get_employee_email(row.employee),
-						_("PMS Stage Expired: {0} Window Closed").format(stage),
-						f"<p>Your appraisal stage <b>{stage}</b> expired on <b>{deadline}</b> "
+						_("PMS Stage Expired: {0} Window Closed").format(stage_lbl),
+						f"<p>Your appraisal stage <b>{stage_lbl}</b> expired on <b>{deadline}</b> "
 						f"while pending action. Please contact HR Admin if an extension is required.</p>"
 						f"{_build_button_html(url, 'View Appraisal')}",
 						row.name,
+						mail_type="Stage Expired",
+						employee=row.employee,
+						appraisal_cycle=row.appraisal_cycle,
+						recipient_employee=row.employee,
 					)
 				if sent:
 					frappe.db.set_value("Appraisal", row.name, "custom_expiry_notified_stage", stage, update_modified=False)
@@ -422,10 +614,15 @@ def send_pms_daily_reminders_and_results():
 				if not _daily_mail_already_sent(rem_key):
 					if _send_pms_mail(
 						_get_employee_email(actor_emp),
-						_("PMS Reminder ({0}): Action Pending for {1}").format(stage, row.employee_name),
-						f"<p>Stage <b>{stage}</b> for <b>{frappe.utils.escape_html(row.employee_name)}</b> "
+						_("PMS Reminder ({0}): Action Pending for {1}").format(stage_lbl, row.employee_name),
+						f"<p>Stage <b>{stage_lbl}</b> for <b>{frappe.utils.escape_html(row.employee_name)}</b> "
 						f"has deadline <b>{deadline}</b>.</p>{_build_button_html(url, 'Open PMS Form')}",
 						row.name,
+						mail_type="Stage Reminder",
+						employee=row.employee,
+						appraisal_cycle=row.appraisal_cycle,
+						recipient_employee=actor_emp,
+						dedup_key=_daily_dedup_key(rem_key),
 					):
 						_mark_daily_mail_sent(rem_key)
 
@@ -457,11 +654,16 @@ def send_pms_daily_reminders_and_results():
 					if not _daily_mail_already_sent(esc_key):
 						if _send_pms_mail(
 							_get_employee_email(level1_target),
-							_("PMS Escalation (Level 1): {0} Overdue in {1}").format(row.employee_name, stage),
+							_("PMS Escalation (Level 1): {0} Overdue in {1}").format(row.employee_name, stage_lbl),
 							f"<p><b>{frappe.utils.escape_html(row.employee_name)}</b> is {days_overdue} day(s) "
-							f"overdue in stage <b>{stage}</b> (Deadline: {deadline}).</p>"
+							f"overdue in stage <b>{stage_lbl}</b> (Deadline: {deadline}).</p>"
 							f"{_build_button_html(url, 'View Appraisal')}",
 							row.name,
+							mail_type="Escalation Level 1",
+							employee=row.employee,
+							appraisal_cycle=row.appraisal_cycle,
+							recipient_employee=level1_target,
+							dedup_key=_daily_dedup_key(esc_key),
 						):
 							_mark_daily_mail_sent(esc_key)
 				if level2_target and level2_target != actor_emp:
@@ -470,7 +672,10 @@ def send_pms_daily_reminders_and_results():
 						second_level_escalations[level2_target].append(
 							(
 								esc2_key,
-								f"<li><b>{frappe.utils.escape_html(row.employee_name)}</b> — {stage} "
+								row.appraisal_cycle,
+								row.name,
+								row.employee,
+								f"<li><b>{frappe.utils.escape_html(row.employee_name)}</b> — {stage_lbl} "
 								f"(Deadline: {deadline}, {days_overdue}d overdue) "
 								f"<a href='{url}'>Open</a></li>",
 							)
@@ -489,13 +694,18 @@ def send_pms_daily_reminders_and_results():
 			if total_apr > 0 and remaining == 0:
 				frappe.db.set_value("Appraisal Cycle", cycle.name, "custom_results_dispatched", 1, update_modified=False)
 
-	# Send consolidated Level 2 summary list per 2nd Reviewer / Leadership
-	for second_mgr, entries in second_level_escalations.items():
-		items_html = [item for _key, item in entries]
+	# Send consolidated Level 2 summary list per Reviewer / Leadership
+	for reviewer_emp, entries in second_level_escalations.items():
+		items_html = [item for _key, _cyc, _apr, _emp, item in entries]
+		first_cyc = entries[0][1] if entries else None
 		if _send_pms_mail(
-			_get_employee_email(second_mgr),
+			_get_employee_email(reviewer_emp),
 			_("PMS Escalation Summary (Level 2): {0} Pending Appraisal(s)").format(len(items_html)),
 			f"<p>The following PMS appraisals in your reporting chain are overdue:</p><ul>{''.join(items_html)}</ul>",
+			mail_type="Escalation Level 2",
+			employee=reviewer_emp,
+			appraisal_cycle=first_cyc,
+			recipient_employee=reviewer_emp,
 		):
-			for esc2_key, _item in entries:
+			for esc2_key, _cyc, _apr, _emp, _item in entries:
 				_mark_daily_mail_sent(esc2_key)
